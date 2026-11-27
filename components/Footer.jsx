@@ -113,7 +113,8 @@ export default function Footer() {
               { href: '/category/tech', label: 'Tech' },
               { href: '/category/gadgets', label: 'Gadgets' },
               { href: '/category/ai-tools', label: 'AI Tools' },
-              { href: '/category/make-money', label: 'Make Money' },
+              { href: '/category/business-with-ai', label: 'Business with AI' },
+{ href: '/category/digital-marketing', label: 'Digital Marketing' },
             ].map(l => (
               <Link key={l.href} href={l.href}
                 style={{ display: 'block', color: '#475569', textDecoration: 'none', fontSize: '0.82rem', padding: '0.22rem 0' }}

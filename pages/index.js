@@ -8,7 +8,7 @@ const categories = [
   { name: 'Tech', href: '/category/tech', badge: 'badge-tech', icon: '💻', desc: 'Apple, Google, Microsoft & more' },
   { name: 'Gadgets', href: '/category/gadgets', badge: 'badge-gadgets', icon: '📱', desc: 'Reviews & buying guides' },
   { name: 'AI Tools', href: '/category/ai-tools', badge: 'badge-tools', icon: '🛠️', desc: 'Best free & paid AI tools' },
-  { name: 'Make Money', href: '/category/make-money', badge: 'badge-money', icon: '💰', desc: 'Earn with AI & tech skills' },
+  { name: 'Business with AI', href: '/category/business-with-ai', badge: 'badge-money', icon: '💼', desc: 'Use AI to grow and run a business' },
   { name: 'Digital Marketing', href: '/category/digital-marketing', badge: 'badge-money', icon: '📈', desc: 'SEO, ads & AI marketing for business' },
 ]
 
@@ -18,6 +18,7 @@ const categoryColors = {
   'gadgets': { badge: 'badge-gadgets', dot: '#c084fc' },
   'ai tools': { badge: 'badge-tools', dot: '#fb923c' },
   'make money': { badge: 'badge-money', dot: '#fbbf24' },
+  'business with ai': { badge: 'badge-money', dot: '#fbbf24' },
   'digital marketing': { badge: 'badge-money', dot: '#f59e0b' },
 }
 

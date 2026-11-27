@@ -6,7 +6,8 @@ const blogCategories = [
   { href: '/category/tech', label: 'Tech', icon: '💻', desc: 'Apple, Google, Microsoft' },
   { href: '/category/gadgets', label: 'Gadgets', icon: '📱', desc: 'Reviews & buying guides' },
   { href: '/category/ai-tools', label: 'AI Tools', icon: '🛠️', desc: 'Best free & paid AI tools' },
-  { href: '/category/make-money', label: 'Make Money', icon: '💰', desc: 'Earn with technology' },
+  { href: '/category/business-with-ai', label: 'Business with AI', icon: '💼', desc: 'Use AI to grow a business' },
+  { href: '/category/digital-marketing', label: 'Digital Marketing', icon: '📈', desc: 'SEO, ads & AI marketing' },
 ]
 
 export default function Navbar() {
@@ -15,6 +16,7 @@ export default function Navbar() {
   const [mobileBlogOpen, setMobileBlogOpen] = useState(false)
   const dropdownRef = useRef(null)
 
+  // Close dropdown when clicking outside
   useEffect(() => {
     function handleClick(e) {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
@@ -47,10 +49,9 @@ export default function Navbar() {
 
           {/* Logo */}
           <Link href="/" style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-            <img src="/pixel.png" alt="TheTechGenAI Studios" style={{ width: '36px', height: '36px', borderRadius: '8px', objectFit: 'cover' }} />
+            <img src="/pixel.png" alt="TheTechGenAI" style={{ width: '36px', height: '36px', borderRadius: '8px', objectFit: 'cover' }} />
             <span style={{ fontFamily: 'Syne, sans-serif', fontWeight: 800, fontSize: '1.1rem', color: '#f1f5f9', letterSpacing: '-0.02em' }}>
-              The<span style={{ color: '#0ea5e9' }}>Tech</span><span style={{ color: '#00ff88' }}>GenAI</span>{' '}
-              <span style={{ color: '#94a3b8', fontWeight: 600 }}>Studios</span>
+              The<span style={{ color: '#0ea5e9' }}>Tech</span><span style={{ color: '#00ff88' }}>GenAI</span>
             </span>
           </Link>
 
@@ -106,6 +107,8 @@ export default function Navbar() {
                   borderRadius: '16px',
                   padding: '0.75rem',
                   width: '320px',
+                  maxHeight: 'calc(100vh - 110px)',
+                  overflowY: 'auto',
                   boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
                   zIndex: 200,
                 }}>

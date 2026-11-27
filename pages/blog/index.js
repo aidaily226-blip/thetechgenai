@@ -6,7 +6,7 @@ import { getAllPosts } from '../../lib/posts'
 
 const badgeFor = (c = '') => ({
   'ai news': 'badge-ai', 'tech': 'badge-tech', 'gadgets': 'badge-gadgets',
-  'ai tools': 'badge-tools', 'make money': 'badge-money', 'digital marketing': 'badge-money',
+  'ai tools': 'badge-tools', 'make money': 'badge-money', 'business with ai': 'badge-money', 'digital marketing': 'badge-money',
 }[c.toLowerCase()] || 'badge-tech')
 
 const fmt = d => {
