@@ -1,7 +1,7 @@
 import Layout from '../../components/Layout'
 import PostCard from '../../components/PostCard'
 
-import { getAllPosts, getPostsByCategory } from '../../lib/posts'
+import { getAllPosts } from '../../lib/posts'
 import Link from 'next/link'
 
 const categoryMeta = {
@@ -9,14 +9,23 @@ const categoryMeta = {
   'tech': { label: 'Tech', badge: 'badge-tech', icon: '💻', desc: 'Apple, Google, Microsoft, and the tech industry.' },
   'gadgets': { label: 'Gadgets', badge: 'badge-gadgets', icon: '📱', desc: 'Reviews, buying guides, and new gadget launches.' },
   'ai-tools': { label: 'AI Tools', badge: 'badge-tools', icon: '🛠️', desc: 'Best AI tools, reviews, and how-to guides.' },
+  'business-with-ai': { label: 'Business with AI', badge: 'badge-money', icon: '💼', desc: 'How to use AI to grow, automate and run a business.' },
+  'digital-marketing': { label: 'Digital Marketing', badge: 'badge-money', icon: '📈', desc: 'SEO, ads, social media and AI marketing for small business.' },
   'make-money': { label: 'Make Money', badge: 'badge-money', icon: '💰', desc: 'How to earn with AI, tech skills, and online strategies.' },
 }
+
+const toSlug = (name = '') =>
+  String(name).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
 export default function CategoryPage({ posts, category }) {
   const meta = categoryMeta[category] || { label: category, badge: 'badge-tech', icon: '📄', desc: '' }
 
   return (
-    <Layout title={`${meta.label} News & Articles`} description={meta.desc}>
+    <Layout
+      title={`${meta.label} News & Articles`}
+      description={meta.desc}
+      canonical={`https://thetechgenai.com/category/${category}/`}
+    >
       <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '3rem 1.5rem' }}>
         <Link href="/" style={{ color: '#64748b', textDecoration: 'none', fontSize: '0.9rem', display: 'inline-block', marginBottom: '2rem' }}>
           ← Home
@@ -35,7 +44,6 @@ export default function CategoryPage({ posts, category }) {
         </h1>
         <p style={{ color: '#64748b', marginBottom: '2rem' }}>{meta.desc} · {posts.length} articles</p>
 
-
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '1rem', marginTop: '2rem' }}>
           {posts.map(post => <PostCard key={post.slug} post={post} featured />)}
         </div>
@@ -51,15 +59,22 @@ export default function CategoryPage({ posts, category }) {
 }
 
 export async function getStaticProps({ params }) {
-  const posts = getPostsByCategory(params.category.replace('-', ' '))
-    .concat(getPostsByCategory(params.category))
-  const unique = [...new Map(posts.map(p => [p.slug, p])).values()]
-  return { props: { posts: unique, category: params.category } }
+  const posts = getAllPosts()
+    .filter(p => toSlug(p.category) === params.category)
+    .map(p => {
+      const clean = JSON.parse(JSON.stringify(p))
+      delete clean.content
+      return clean
+    })
+  return { props: { posts, category: params.category } }
 }
 
 export async function getStaticPaths() {
+  // every category in the list above + any category used by a post
+  const slugs = new Set(Object.keys(categoryMeta))
+  getAllPosts().forEach(p => { if (p.category) slugs.add(toSlug(p.category)) })
   return {
-    paths: Object.keys({ 'ai-news': 1, 'tech': 1, 'gadgets': 1, 'ai-tools': 1, 'make-money': 1 }).map(c => ({ params: { category: c } })),
+    paths: [...slugs].map(c => ({ params: { category: c } })),
     fallback: false,
   }
 }
