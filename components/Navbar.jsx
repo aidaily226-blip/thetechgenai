@@ -161,6 +161,13 @@ export default function Navbar() {
               )}
             </div>
 
+            {/* Tools */}
+            <Link href="/tools/voice-changer" style={navLinkStyle}
+              onMouseEnter={e => e.currentTarget.style.color = '#f1f5f9'}
+              onMouseLeave={e => e.currentTarget.style.color = '#94a3b8'}>
+              Tools
+            </Link>
+
             {/* About */}
             <Link href="/about" style={navLinkStyle}
               onMouseEnter={e => e.currentTarget.style.color = '#f1f5f9'}
@@ -224,6 +231,7 @@ export default function Navbar() {
             {[
               { href: '/', label: 'Home' },
               { href: '/services', label: 'Services' },
+              { href: '/tools/voice-changer', label: 'Tools' },
               { href: '/about', label: 'About' },
               { href: '/contact', label: 'Contact' },
             ].map(l => (
