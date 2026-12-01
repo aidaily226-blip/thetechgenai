@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { useState, useRef, useEffect } from 'react'
+import { liveTools } from '../lib/tools'
 
 const blogCategories = [
   { href: '/category/ai-news', label: 'AI News', icon: '🤖', desc: 'Latest AI breakthroughs' },
@@ -14,13 +15,20 @@ export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [blogOpen, setBlogOpen] = useState(false)
   const [mobileBlogOpen, setMobileBlogOpen] = useState(false)
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false)
   const dropdownRef = useRef(null)
+  const toolsRef = useRef(null)
+  const tools = liveTools()
 
   // Close dropdown when clicking outside
   useEffect(() => {
     function handleClick(e) {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
         setBlogOpen(false)
+      }
+      if (toolsRef.current && !toolsRef.current.contains(e.target)) {
+        setToolsOpen(false)
       }
     }
     document.addEventListener('mousedown', handleClick)
@@ -75,7 +83,7 @@ export default function Navbar() {
             {/* Blog with dropdown */}
             <div ref={dropdownRef} style={{ position: 'relative' }}>
               <button
-                onClick={() => setBlogOpen(!blogOpen)}
+                onClick={() => { setBlogOpen(!blogOpen); setToolsOpen(false) }}
                 style={{
                   ...navLinkStyle,
                   background: 'none',
@@ -161,12 +169,86 @@ export default function Navbar() {
               )}
             </div>
 
-            {/* Tools */}
-            <Link href="/tools/voice-changer" style={navLinkStyle}
-              onMouseEnter={e => e.currentTarget.style.color = '#f1f5f9'}
-              onMouseLeave={e => e.currentTarget.style.color = '#94a3b8'}>
-              Tools
-            </Link>
+            {/* Tools with dropdown */}
+            <div ref={toolsRef} style={{ position: 'relative' }}>
+              <button
+                onClick={() => { setToolsOpen(!toolsOpen); setBlogOpen(false) }}
+                aria-expanded={toolsOpen}
+                style={{
+                  ...navLinkStyle,
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.3rem',
+                  color: toolsOpen ? '#f1f5f9' : '#94a3b8',
+                }}>
+                Tools
+                <span style={{
+                  fontSize: '0.6rem',
+                  transform: toolsOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                  transition: 'transform 0.2s',
+                  display: 'inline-block',
+                }}>▼</span>
+              </button>
+
+              {toolsOpen && (
+                <div style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 12px)',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  background: '#0d1117',
+                  border: '1px solid #1e2a38',
+                  borderRadius: '16px',
+                  padding: '0.75rem',
+                  width: '300px',
+                  maxHeight: 'calc(100vh - 110px)',
+                  overflowY: 'auto',
+                  boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
+                  zIndex: 200,
+                }}>
+                  <Link href="/tools/" onClick={() => setToolsOpen(false)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '0.6rem 0.75rem',
+                      borderRadius: '8px',
+                      background: 'linear-gradient(135deg, rgba(14,165,233,0.1), rgba(0,255,136,0.05))',
+                      border: '1px solid rgba(14,165,233,0.15)',
+                      textDecoration: 'none',
+                      marginBottom: '0.5rem',
+                    }}>
+                    <span style={{ color: '#f1f5f9', fontFamily: 'Syne, sans-serif', fontWeight: 700, fontSize: '0.85rem' }}>
+                      🧰 All Tools
+                    </span>
+                    <span style={{ color: '#0ea5e9', fontSize: '0.75rem' }}>View all →</span>
+                  </Link>
+                  {tools.map(t => (
+                    <Link key={t.slug} href={t.href} onClick={() => setToolsOpen(false)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.75rem',
+                        padding: '0.6rem 0.75rem',
+                        borderRadius: '8px',
+                        textDecoration: 'none',
+                        transition: 'background 0.15s',
+                      }}
+                      onMouseEnter={e => e.currentTarget.style.background = '#1e2a38'}
+                      onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                      <span style={{ fontSize: '1.1rem', width: '24px', textAlign: 'center', flexShrink: 0 }}>{t.icon}</span>
+                      <div>
+                        <p style={{ color: '#e2e8f0', fontSize: '0.83rem', fontWeight: 600, fontFamily: 'Syne, sans-serif', marginBottom: '0.1rem' }}>{t.name}</p>
+                        <p style={{ color: '#475569', fontSize: '0.72rem' }}>{t.desc}</p>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
 
             {/* About */}
             <Link href="/about" style={navLinkStyle}
@@ -231,7 +313,6 @@ export default function Navbar() {
             {[
               { href: '/', label: 'Home' },
               { href: '/services', label: 'Services' },
-              { href: '/tools/voice-changer', label: 'Tools' },
               { href: '/about', label: 'About' },
               { href: '/contact', label: 'Contact' },
             ].map(l => (
@@ -272,6 +353,43 @@ export default function Navbar() {
                     <Link key={cat.href} href={cat.href} onClick={() => setMenuOpen(false)}
                       style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#64748b', textDecoration: 'none', fontSize: '0.88rem', padding: '0.4rem 0' }}>
                       <span>{cat.icon}</span> {cat.label}
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Tools dropdown mobile */}
+            <div>
+              <button onClick={() => setMobileToolsOpen(!mobileToolsOpen)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  width: '100%',
+                  background: 'none',
+                  border: 'none',
+                  borderBottom: '1px solid #1e2a38',
+                  color: '#94a3b8',
+                  fontSize: '0.95rem',
+                  padding: '0.65rem 0',
+                  cursor: 'pointer',
+                  fontWeight: 500,
+                }}>
+                Tools
+                <span style={{ fontSize: '0.65rem', transform: mobileToolsOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.2s' }}>▼</span>
+              </button>
+
+              {mobileToolsOpen && (
+                <div style={{ paddingLeft: '1rem', paddingTop: '0.5rem' }}>
+                  <Link href="/tools/" onClick={() => setMenuOpen(false)}
+                    style={{ display: 'block', color: '#0ea5e9', textDecoration: 'none', fontSize: '0.88rem', padding: '0.4rem 0', fontWeight: 600 }}>
+                    🧰 All Tools
+                  </Link>
+                  {tools.map(t => (
+                    <Link key={t.slug} href={t.href} onClick={() => setMenuOpen(false)}
+                      style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#64748b', textDecoration: 'none', fontSize: '0.88rem', padding: '0.4rem 0' }}>
+                      <span>{t.icon}</span> {t.name}
                     </Link>
                   ))}
                 </div>
