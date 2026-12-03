@@ -1,4 +1,4 @@
-// pages/video-studio.js  (Video Studio, file 2 of 3: the editor + live preview)
+// pages/video-studio.js  (Video Studio, file 3 of 3: editor + live preview + export)
 // Stand-alone: depends only on Layout and lib/video-studio/transitions.js. Not linked from tools.js or the sitemap.
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import Head from 'next/head'
@@ -7,6 +7,9 @@ import { TRANSITIONS, getTransition, drawCover } from '../lib/video-studio/trans
 
 const RATIOS = { '16:9': [960, 540], '9:16': [540, 960], '1:1': [720, 720] }
 const MAX_CLIPS = 12
+// export formats in order of preference (MP4 where the browser can record it, otherwise WebM)
+const MIMES = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+const kb = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB')
 const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return m + ':' + String(Math.floor(s % 60)).padStart(2, '0') + '.' + String(Math.floor((s % 1) * 10)) }
 let uid = 1
 
@@ -18,6 +21,7 @@ export default function VideoStudio() {
   const [muted, setMuted] = useState(false)
   const [msg, setMsg] = useState('')
   const [drag, setDrag] = useState(false)
+  const [exp, setExp] = useState({ s: 'idle' })
   const canvas = useRef(null)
   const tl = useRef({ items: [], total: 0 })
   const tRef = useRef(0)
@@ -26,6 +30,10 @@ export default function VideoStudio() {
   const raf = useRef(0)
   const lastUi = useRef(0)
   const mutedRef = useRef(false)
+  const exportingRef = useRef(false)
+  const recRef = useRef(null)
+  const audioRef = useRef(null)
+  const endRef = useRef(null)
 
   // ---- timeline: clip i starts where clip i-1 ends, minus the transition overlap ----
   const timeline = useMemo(() => {
@@ -41,7 +49,7 @@ export default function VideoStudio() {
     return { items, total: last ? last.start + last.len : 0 }
   }, [clips])
   useEffect(() => { tl.current = timeline }, [timeline])
-  useEffect(() => { mutedRef.current = muted }, [muted])
+  useEffect(() => { mutedRef.current = muted; if (audioRef.current) audioRef.current.mon.gain.value = (muted || exportingRef.current) ? 0 : 1 }, [muted])
 
   const [W, H] = RATIOS[ratio]
 
@@ -71,7 +79,7 @@ export default function VideoStudio() {
       const needed = t >= it.start - 0.05 && t < it.start + it.len
       const local = c.inT + Math.min(Math.max(0, t - it.start), it.len)
       const v = c.el
-      v.muted = mutedRef.current
+      v.muted = exportingRef.current ? false : mutedRef.current
       if (needed) {
         if (Math.abs(v.currentTime - local) > (isPlaying ? 0.3 : 0.02)) { try { v.currentTime = local } catch (e) {} }
         if (isPlaying && v.paused) v.play().catch(() => {})
@@ -84,7 +92,7 @@ export default function VideoStudio() {
     if (!playRef.current) return
     const dt = (now - last.current) / 1000; last.current = now
     tRef.current += dt
-    if (tRef.current >= tl.current.total) { tRef.current = tl.current.total; playRef.current = false; setPlaying(false); syncVideos(tRef.current, false) }
+    if (tRef.current >= tl.current.total) { tRef.current = tl.current.total; playRef.current = false; setPlaying(false); syncVideos(tRef.current, false); if (endRef.current) endRef.current() }
     else syncVideos(tRef.current, true)
     draw(tRef.current)
     if (now - lastUi.current > 90) { lastUi.current = now; setTime(tRef.current) }
@@ -107,6 +115,67 @@ export default function VideoStudio() {
     syncVideos(tRef.current, false); draw(tRef.current); setTime(tRef.current)
   }, [timeline, W, H, draw, syncVideos])
   useEffect(() => () => { cancelAnimationFrame(raf.current); tl.current.items.forEach(i => { try { URL.revokeObjectURL(i.clip.url) } catch (e) {} }) }, [])
+
+
+  // ---- export: records the preview canvas (and the clips' sound) in real time ----
+  const connectAudio = () => {
+    const AC = window.AudioContext || window.webkitAudioContext
+    if (!AC) return null
+    if (!audioRef.current) {
+      const ctx = new AC(); const dest = ctx.createMediaStreamDestination(); const mon = ctx.createGain(); mon.connect(ctx.destination)
+      audioRef.current = { ctx, dest, mon, seen: new WeakSet() }
+    }
+    const a = audioRef.current
+    for (const it of tl.current.items) {
+      const el = it.clip.el
+      if (it.clip.kind === 'video' && !a.seen.has(el)) {
+        try { const src = a.ctx.createMediaElementSource(el); src.connect(a.dest); src.connect(a.mon); a.seen.add(el) } catch (e) {}
+      }
+    }
+    if (a.ctx.state === 'suspended') a.ctx.resume()
+    return a
+  }
+
+  const startExport = () => {
+    if (!tl.current.total) return
+    const cv = canvas.current
+    if (!window.MediaRecorder || !cv || !cv.captureStream) { setMsg('Export is not supported in this browser. Please use Chrome, Edge or Firefox on a computer.'); return }
+    pause(); setMsg('')
+    if (exp.url) URL.revokeObjectURL(exp.url)
+    const a = connectAudio()
+    exportingRef.current = true
+    if (a) a.mon.gain.value = 0
+    const stream = cv.captureStream(30)
+    if (a) a.dest.stream.getAudioTracks().forEach(t => stream.addTrack(t.clone())) // a copy, so stopping this export never ends the shared sound track
+    const mime = MIMES.find(m => MediaRecorder.isTypeSupported(m)) || ''
+    let rec
+    try { rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 5000000 }) }
+    catch (e) { exportingRef.current = false; setMsg('This browser could not start the recorder. Try Chrome or Edge.'); return }
+    const chunks = []
+    const state = { rec, cancelled: false }
+    recRef.current = state
+    rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data) }
+    rec.onstop = () => {
+      exportingRef.current = false; endRef.current = null
+      if (audioRef.current) audioRef.current.mon.gain.value = mutedRef.current ? 0 : 1
+      stream.getTracks().forEach(t => t.stop())
+      if (state.cancelled || !chunks.length) { setExp({ s: 'idle' }); if (!state.cancelled) setMsg('The export came out empty. Please try again.'); seek(0); return }
+      const type = (rec.mimeType || mime || 'video/webm').split(';')[0]
+      const blob = new Blob(chunks, { type })
+      setExp({ s: 'done', url: URL.createObjectURL(blob), size: blob.size, ext: type.includes('mp4') ? 'mp4' : 'webm' })
+      seek(0)
+    }
+    seek(0)
+    rec.start(250)
+    setExp({ s: 'rec' })
+    endRef.current = () => setTimeout(() => { if (rec.state !== 'inactive') rec.stop() }, 300)
+    requestAnimationFrame(() => play())
+  }
+  const cancelExport = () => {
+    const r = recRef.current; if (!r) return
+    r.cancelled = true; pause(); if (r.rec.state !== 'inactive') r.rec.stop()
+  }
+  useEffect(() => () => { try { const r = recRef.current; if (r && r.rec.state !== 'inactive') { r.cancelled = true; r.rec.stop() } } catch (e) {} }, [])
 
   // ---- add files ----
   const addFiles = async (fl) => {
@@ -176,9 +245,24 @@ export default function VideoStudio() {
                 {Object.keys(RATIOS).map(r => <button key={r} className={ratio === r ? 'on' : ''} onClick={() => setRatio(r)}>{r}</button>)}
               </div>
               <label className="vs-check"><input type="checkbox" checked={muted} onChange={e => setMuted(e.target.checked)} /> Mute preview</label>
-              <button className="vs-exp" disabled title="Export arrives in the next file">Export (coming next)</button>
+              <button className="vs-exp" onClick={startExport} disabled={!clips.length || exp.s === 'rec'}>Export video</button>
             </div>
             {msg && <p className="vs-msg" role="alert">{msg}</p>}
+            {exp.s === 'rec' && (
+              <div className="vs-expbox" role="status">
+                <div className="vs-bar"><i style={{ width: Math.min(100, (time / Math.max(0.1, timeline.total)) * 100) + '%' }} /></div>
+                <p>Exporting… {Math.round(Math.min(100, (time / Math.max(0.1, timeline.total)) * 100))}%. Keep this tab open and in view. It records in real time, so it takes as long as your video.</p>
+                <button onClick={cancelExport}>Cancel</button>
+              </div>
+            )}
+            {exp.s === 'done' && (
+              <div className="vs-expbox done">
+                <video src={exp.url} controls playsInline />
+                <p>Your video is ready ({exp.ext.toUpperCase()}, {kb(exp.size)}).</p>
+                <a className="vs-dl" href={exp.url} download={`my-video.${exp.ext}`}>Download video</a>
+                {exp.ext === 'webm' && <small>WebM plays in Chrome, Edge, Firefox and most editors. For WhatsApp or iPhone you may need to convert it to MP4.</small>}
+              </div>
+            )}
           </section>
 
           <section className="vs-card vs-tl">
@@ -257,7 +341,15 @@ export default function VideoStudio() {
         .vs-seg button { background: #080d14; border: 1px solid #1e2a38; color: #94a3b8; padding: .38rem .85rem; border-radius: 100px; font-size: .8rem; font-weight: 600; cursor: pointer; font-family: inherit; }
         .vs-seg button.on { border-color: #ff8c1e; color: #ffb347; background: rgba(255,140,30,.08); }
         .vs-check { display: flex; align-items: center; gap: .4rem; color: #94a3b8; font-size: .82rem; }
-        .vs-exp { margin-left: auto; background: #1e2a38; color: #64748b; border: 0; padding: .5rem 1rem; border-radius: 8px; font-size: .82rem; font-family: inherit; }
+        .vs-exp { margin-left: auto; background: linear-gradient(135deg, #ff8c1e, #e0560c); color: #fff; border: 0; padding: .55rem 1.1rem; border-radius: 8px; font-size: .85rem; font-weight: 600; font-family: inherit; cursor: pointer; }
+        .vs-exp:disabled { background: #1e2a38; color: #64748b; cursor: default; }
+        .vs-expbox { margin-top: 1rem; padding: .9rem; border: 1px solid #2a3547; border-radius: 12px; background: #080d14; }
+        .vs-expbox p { color: #94a3b8; font-size: .82rem; margin: .6rem 0; line-height: 1.5; }
+        .vs-expbox video { width: 100%; max-height: 320px; border-radius: 8px; background: #000; }
+        .vs-expbox small { display: block; color: #64748b; font-size: .74rem; margin-top: .6rem; line-height: 1.5; }
+        .vs-expbox button { background: #1e2a38; color: #e2e8f0; border: 0; padding: .45rem .9rem; border-radius: 8px; cursor: pointer; font-family: inherit; }
+        .vs-bar { height: 8px; background: #111827; border-radius: 6px; overflow: hidden; } .vs-bar i { display: block; height: 100%; background: linear-gradient(90deg, #ff8c1e, #ffd27a); }
+        .vs-dl { display: inline-block; background: linear-gradient(135deg, #ff8c1e, #e0560c); color: #fff !important; padding: .65rem 1.3rem; border-radius: 10px; font-weight: 600; text-decoration: none; }
         .vs-msg { color: #fbbf24; font-size: .85rem; margin: .8rem 0 0; }
         .vs-drop { display: flex; flex-direction: column; align-items: center; gap: .25rem; text-align: center; border: 2px dashed #2a3547; border-radius: 12px; padding: 1.2rem 1rem; color: #94a3b8; cursor: pointer; position: relative; }
         .vs-drop.on, .vs-drop:hover { border-color: #ff8c1e; background: rgba(255,140,30,.05); }
