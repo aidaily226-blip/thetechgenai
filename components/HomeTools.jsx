@@ -3,9 +3,7 @@ import Link from 'next/link'
 import { liveTools } from '../lib/tools'
 
 // ---- Featured card (kept separate on purpose: delete this block to remove it) ----
-// Set live: true once the Video Studio page is published. While false it shows "Coming soon" and does not link.
 const FEATURED = {
-  live: false,
   href: '/video-studio/',
   badge: 'New',
   name: 'Video Studio',
@@ -14,9 +12,8 @@ const FEATURED = {
 }
 
 export default function HomeTools({ max = 8 }) {
-  const all = liveTools()
+  const all = liveTools().filter(t => !t.isNew) // the featured tool has its own big card
   const [tag, setTag] = useState('All')
-  if (!all.length && !FEATURED) return null
   const tags = ['All', ...Array.from(new Set(all.map(t => t.tag)))]
   const list = (tag === 'All' ? all : all.filter(t => t.tag === tag)).slice(0, tag === 'All' ? max : 99)
 
@@ -25,9 +22,6 @@ export default function HomeTools({ max = 8 }) {
     e.currentTarget.style.setProperty('--mx', e.clientX - r.left + 'px')
     e.currentTarget.style.setProperty('--my', e.clientY - r.top + 'px')
   }
-
-  const Feat = FEATURED.live ? Link : 'div'
-  const featProps = FEATURED.live ? { href: FEATURED.href } : { 'aria-disabled': true }
 
   return (
     <section className="ht-sec">
@@ -38,19 +32,19 @@ export default function HomeTools({ max = 8 }) {
       </div>
 
       {FEATURED && (
-        <Feat {...featProps} className={`ht-feat${FEATURED.live ? '' : ' soon'}`}>
+        <Link href={FEATURED.href} className="ht-feat">
           <div className="ht-fx" aria-hidden="true">
             <i className="ht-ring r1" /><i className="ht-ring r2" /><i className="ht-core" />
             {Array.from({ length: 14 }).map((_, i) => <b key={i} className="ht-spark" style={{ '--a': i * (360 / 14) + 'deg', '--d': (i % 5) * 0.35 + 's' }} />)}
           </div>
           <div className="ht-ftxt">
-            <span className="ht-new">{FEATURED.live ? FEATURED.badge : 'Coming soon'}</span>
+            <span className="ht-new">{FEATURED.badge}</span>
             <h3>🎬 {FEATURED.name}</h3>
             <p>{FEATURED.desc}</p>
             <div className="ht-chips">{FEATURED.chips.map(c => <span key={c}>{c}</span>)}</div>
-            <span className="ht-go">{FEATURED.live ? 'Open Video Studio →' : 'Launching soon'}</span>
+            <span className="ht-go">Open Video Studio →</span>
           </div>
-        </Feat>
+        </Link>
       )}
 
       <div className="ht-filters" role="tablist" aria-label="Filter tools">
@@ -80,8 +74,7 @@ export default function HomeTools({ max = 8 }) {
 
         .ht-feat { position: relative; display: grid; grid-template-columns: 300px 1fr; align-items: center; gap: 1.5rem; padding: 1.4rem; margin-bottom: 1.6rem; border-radius: 20px; text-decoration: none; overflow: hidden;
           background: radial-gradient(900px 300px at 0% 0%, rgba(255,122,26,.16), transparent 60%), linear-gradient(135deg, #0d1117, #111827); border: 1px solid #2a3547; transition: transform .2s, border-color .2s, box-shadow .2s; }
-        a.ht-feat:hover { transform: translateY(-3px); border-color: #ff8c1e; box-shadow: 0 12px 40px rgba(255,122,26,.18); }
-        .ht-feat.soon { cursor: default; }
+        .ht-feat:hover { transform: translateY(-3px); border-color: #ff8c1e; box-shadow: 0 12px 40px rgba(255,122,26,.18); }
         .ht-fx { position: relative; height: 200px; display: flex; align-items: center; justify-content: center; }
         .ht-ring { position: absolute; border-radius: 50%; }
         .ht-ring.r1 { width: 150px; height: 150px; border: 4px solid #ff8c1e; box-shadow: 0 0 24px #ff7a1a, inset 0 0 24px rgba(255,122,26,.6); animation: ht-spin 4s linear infinite; border-top-color: #ffe0a0; border-left-color: transparent; }
@@ -97,7 +90,6 @@ export default function HomeTools({ max = 8 }) {
         .ht-chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
         .ht-chips span { font-size: .74rem; color: #cbd5e1; background: #0b1220; border: 1px solid #2a3547; padding: .22rem .65rem; border-radius: 100px; }
         .ht-go { display: inline-block; color: #fff; font-weight: 600; background: linear-gradient(135deg, #ff8c1e, #e0560c); padding: .65rem 1.3rem; border-radius: 10px; }
-        .ht-feat.soon .ht-go { background: #1e2a38; color: #94a3b8; }
 
         .ht-filters { display: flex; flex-wrap: wrap; gap: .45rem; justify-content: center; margin-bottom: 1.3rem; }
         .ht-filters button { background: #0d1117; border: 1px solid #1e2a38; color: #94a3b8; padding: .42rem .95rem; border-radius: 100px; font-size: .82rem; font-weight: 600; cursor: pointer; font-family: inherit; transition: all .15s; }

@@ -1,9 +1,11 @@
-// pages/video-studio.js  (Video Studio, file 3 of 3: editor + live preview + export)
-// Stand-alone: depends only on Layout and lib/video-studio/transitions.js. Not linked from tools.js or the sitemap.
+// pages/video-studio.js  (Video Studio: editor + live preview + export + looks)
+// Stand-alone: depends only on Layout and lib/video-studio/*. To remove Video Studio, delete this page, lib/video-studio/, the Video Studio line in lib/tools.js and the FEATURED block in HomeTools.jsx.
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import Head from 'next/head'
+import Link from 'next/link'
 import Layout from '../components/Layout'
 import { TRANSITIONS, getTransition, drawCover } from '../lib/video-studio/transitions'
+import { LOOKS, defaultFx, hasFx, applyLook, filtersSupported } from '../lib/video-studio/effects'
 
 const RATIOS = { '16:9': [960, 540], '9:16': [540, 960], '1:1': [720, 720] }
 const MAX_CLIPS = 12
@@ -12,6 +14,16 @@ const MIMES = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/web
 const kb = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB')
 const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return m + ':' + String(Math.floor(s % 60)).padStart(2, '0') + '.' + String(Math.floor((s % 1) * 10)) }
 let uid = 1
+const SITE_URL = 'https://thetechgenai.com/video-studio/'
+const faqs = [
+  { q: 'Is Video Studio free?', a: 'Yes. It is free, has no watermark and needs no sign-up.' },
+  { q: 'Are my videos uploaded?', a: 'No. Your clips stay on your device. Everything is edited and exported inside your browser, so your videos are private.' },
+  { q: 'What can I do with it?', a: 'Join videos and photos, trim clips, add transitions such as Fire Portal, Glitch, Zoom and Wipe, apply looks like black and white or vintage, choose 16:9, 9:16 or 1:1, and export a finished video.' },
+  { q: 'Which browser should I use?', a: 'Use Chrome, Edge or Firefox on a computer for the best results. Exporting may not work on some phones or in Safari.' },
+  { q: 'How long does exporting take?', a: 'Export records in real time, so a 1-minute video takes about 1 minute. Keep the tab open and visible while it records.' },
+  { q: 'What file do I get?', a: 'MP4 where your browser can record it, otherwise WebM. WebM plays in most browsers and editors, and you can convert it to MP4 if you need to share it on some phones.' },
+  { q: 'Is it a full CapCut replacement?', a: 'No. It is a simple, private editor for quick videos. It does not include a music library or cloud effects.' },
+]
 
 export default function VideoStudio() {
   const [clips, setClips] = useState([])
@@ -30,6 +42,7 @@ export default function VideoStudio() {
   const raf = useRef(0)
   const lastUi = useRef(0)
   const mutedRef = useRef(false)
+  const fxCv = useRef(new Map())
   const exportingRef = useRef(false)
   const recRef = useRef(null)
   const audioRef = useRef(null)
@@ -62,7 +75,14 @@ export default function VideoStudio() {
     let i = items.findIndex((it, k) => t < it.start + it.len || k === items.length - 1)
     if (i < 0) i = items.length - 1
     const it = items[i], tt = Math.min(t, tl.current.total)
-    const src = x => x.clip.el
+    // a clip with a look is painted onto its own canvas first, then used like any other source
+    const src = x => {
+      const c = x.clip
+      if (!hasFx(c.fx)) return c.el
+      let o = fxCv.current.get(c.id)
+      if (!o || o.width !== cv.width || o.height !== cv.height) { o = document.createElement('canvas'); o.width = cv.width; o.height = cv.height; fxCv.current.set(c.id, o) }
+      return applyLook(o, c.el, c.fx, t)
+    }
     const next = items[i + 1]
     if (next && it.ov > 0 && tt >= it.start + it.len - it.ov) {
       const p = (tt - (it.start + it.len - it.ov)) / it.ov
@@ -190,13 +210,13 @@ export default function VideoStudio() {
       try {
         if (f.type.startsWith('image/')) {
           const el = new Image(); el.src = url; await el.decode()
-          out.push({ id: uid++, kind: 'image', name: f.name, url, el, secs: 3, thumb: url, tr: { id: 'fade', d: 0.8, color: '#ff7a1a' } })
+          out.push({ id: uid++, kind: 'image', name: f.name, url, el, secs: 3, thumb: url, fx: defaultFx(), tr: { id: 'fade', d: 0.8, color: '#ff7a1a' } })
         } else {
           const el = document.createElement('video'); el.src = url; el.muted = true; el.playsInline = true; el.preload = 'auto'; el.crossOrigin = 'anonymous'
           await new Promise((res, rej) => { el.onloadedmetadata = res; el.onerror = () => rej(new Error('bad')) })
           if (!isFinite(el.duration)) throw new Error('bad')
           el.addEventListener('seeked', () => { if (!playRef.current) draw(tRef.current) })
-          out.push({ id: uid++, kind: 'video', name: f.name, url, el, dur: el.duration, inT: 0, outT: Math.round(el.duration * 10) / 10, thumb: null, tr: { id: 'fade', d: 0.8, color: '#ff7a1a' } })
+          out.push({ id: uid++, kind: 'video', name: f.name, url, el, dur: el.duration, inT: 0, outT: Math.round(el.duration * 10) / 10, thumb: null, fx: defaultFx(), tr: { id: 'fade', d: 0.8, color: '#ff7a1a' } })
         }
       } catch (e) { URL.revokeObjectURL(url); setMsg(`Could not open "${f.name}". Try an MP4 or WebM video, or a JPG/PNG image.`) }
     }
@@ -214,16 +234,20 @@ export default function VideoStudio() {
   }
 
   const upd = (id, patch) => setClips(cs => cs.map(c => (c.id === id ? { ...c, ...patch } : c)))
+  const updFx = (id, patch) => setClips(cs => cs.map(c => (c.id === id ? { ...c, fx: { ...c.fx, ...patch } } : c)))
   const updTr = (id, patch) => setClips(cs => cs.map(c => (c.id === id ? { ...c, tr: { ...c.tr, ...patch } } : c)))
   const move = (i, d) => setClips(cs => { const n = [...cs]; const j = i + d; if (j < 0 || j >= n.length) return n; [n[i], n[j]] = [n[j], n[i]]; return n })
   const remove = id => { pause(); setClips(cs => { const c = cs.find(x => x.id === id); if (c) URL.revokeObjectURL(c.url); return cs.filter(x => x.id !== id) }) }
 
   return (
-    <Layout title="Video Studio" description="Join clips and add transitions in your browser." canonical="https://thetechgenai.com/video-studio/">
-      <Head><meta name="robots" content="noindex" /></Head>
+    <Layout title="Free Online Video Editor: Transitions, Looks & Export" description="Join video clips and photos, add transitions like Fire Portal and Glitch, apply filters and export your video. Free, no watermark, and your files never leave your browser." canonical={SITE_URL}>
+      <Head>
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebApplication', name: 'Video Studio', url: SITE_URL, applicationCategory: 'MultimediaApplication', operatingSystem: 'Any (web browser)', description: 'Free online video editor. Join clips, add transitions and filters, and export in your browser.', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, publisher: { '@type': 'Organization', name: 'TheTechGenAI Studios' } }) }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faqs.map(x => ({ '@type': 'Question', name: x.q, acceptedAnswer: { '@type': 'Answer', text: x.a } })) }) }} />
+      </Head>
       <div className="vs-wrap">
         <header className="vs-head">
-          <p className="vs-eyebrow">Video Studio · Beta</p>
+          <p className="vs-eyebrow">Free Tool · Video Studio</p>
           <h1>Make a video from <span>clips & photos</span></h1>
           <p className="vs-sub">Add clips, pick a transition between each one, and preview the result. Everything stays on your device.</p>
         </header>
@@ -300,6 +324,21 @@ export default function VideoStudio() {
                       </label>
                     </div>
                   )}
+                  <details className="vs-look">
+                    <summary>Look: {(LOOKS.find(l => l.id === c.fx.p) || LOOKS[0]).name}{hasFx(c.fx) ? ' ●' : ''}</summary>
+                    {!filtersSupported() && <p className="vs-msg">Color looks need Chrome, Edge or Firefox. Vignette and grain still work here.</p>}
+                    <div className="vs-looks">
+                      {LOOKS.map(l => <button key={l.id} className={c.fx.p === l.id ? 'on' : ''} onClick={() => updFx(c.id, { p: l.id })}>{l.name}</button>)}
+                    </div>
+                    <label className="vs-row">Brightness {c.fx.b}%<input type="range" min="50" max="150" value={c.fx.b} onChange={e => updFx(c.id, { b: +e.target.value })} /></label>
+                    <label className="vs-row">Contrast {c.fx.c}%<input type="range" min="50" max="150" value={c.fx.c} onChange={e => updFx(c.id, { c: +e.target.value })} /></label>
+                    <label className="vs-row">Color {c.fx.s}%<input type="range" min="0" max="200" value={c.fx.s} onChange={e => updFx(c.id, { s: +e.target.value })} /></label>
+                    <div className="vs-fxrow">
+                      <label className="vs-check"><input type="checkbox" checked={c.fx.vig} onChange={e => updFx(c.id, { vig: e.target.checked })} /> Vignette</label>
+                      <label className="vs-check"><input type="checkbox" checked={c.fx.grain} onChange={e => updFx(c.id, { grain: e.target.checked })} /> Film grain</label>
+                      <button className="vs-reset" onClick={() => updFx(c.id, defaultFx())}>Reset look</button>
+                    </div>
+                  </details>
                   {i < clips.length - 1 && (
                     <div className="vs-tr">
                       <span>Then</span>
@@ -317,8 +356,33 @@ export default function VideoStudio() {
             {!clips.length && <p className="vs-hint">Your clips will appear here. Add at least two to try a transition.</p>}
           </section>
         </div>
+
+        <section className="vs-article">
+          <h2>A free online video editor that stays private</h2>
+          <p>Video Studio lets you turn clips and photos into a finished video without installing anything. Your files are edited inside your browser and are never uploaded.</p>
+          <ul>
+            <li><strong>Transitions:</strong> Fade, Slide, Zoom, Wipe, Spin, Glitch and our own Fire Portal, a ring of sparks that opens like a portal.</li>
+            <li><strong>Looks:</strong> Black and white, Sepia, Vintage, Vivid and more, with brightness, contrast, vignette and film grain.</li>
+            <li><strong>Any shape:</strong> 16:9 for YouTube, 9:16 for Reels and Shorts, or 1:1 for posts.</li>
+          </ul>
+          <p>Need to resize or clean up your photos first? Try our <Link href="/tools/image-studio/">Image Studio</Link> with a background remover.</p>
+          <h2>Frequently asked questions</h2>
+          {faqs.map(x => <div key={x.q} className="vs-faq"><h3>{x.q}</h3><p>{x.a}</p></div>)}
+          <div className="vs-cta">
+            <h2>Want a custom video or AI tool for your business?</h2>
+            <p><strong>TheTechGenAI Studios</strong> builds websites, AI tools and automation for businesses.</p>
+            <Link href="/contact/" className="vs-cbtn">Talk to us</Link>
+          </div>
+        </section>
       </div>
       <style jsx global>{`
+        .vs-article { margin-top: 2.6rem; color: #94a3b8; line-height: 1.75; max-width: 820px; margin-left: auto; margin-right: auto; }
+        .vs-article h2 { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 1.4rem; color: #f1f5f9; margin: 2rem 0 .8rem; }
+        .vs-article p { margin-bottom: .8rem; } .vs-article ul { padding-left: 1.3rem; } .vs-article li { margin-bottom: .45rem; }
+        .vs-article strong { color: #e2e8f0; } .vs-article a { color: #38bdf8; }
+        .vs-faq { border-top: 1px solid #1e2a38; padding: .9rem 0; } .vs-faq h3 { color: #e2e8f0; font-size: 1rem; margin-bottom: .3rem; }
+        .vs-cta { margin-top: 2.5rem; text-align: center; background: #0d1117; border: 1px solid #1e2a38; border-radius: 16px; padding: 1.6rem 1.2rem; } .vs-cta h2 { margin-top: 0; }
+        .vs-cbtn { display: inline-block; margin-top: .8rem; padding: .7rem 1.5rem; background: linear-gradient(135deg, #ff8c1e, #e0560c); color: #fff !important; border-radius: 10px; font-weight: 600; text-decoration: none; }
         .vs-wrap { max-width: 1100px; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
         .vs-head { text-align: center; max-width: 680px; margin: 0 auto 1.8rem; }
         .vs-eyebrow { color: #ff8c1e; font-family: 'JetBrains Mono', monospace; font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; margin-bottom: .75rem; }
@@ -374,6 +438,13 @@ export default function VideoStudio() {
         .vs-dur { display: flex; align-items: center; gap: .4rem; color: #94a3b8; }
         .vs-dur input { width: 80px; accent-color: #ff8c1e; }
         .vs-color { width: 2rem; height: 1.8rem; padding: 0; border: 1px solid #2a3547; border-radius: 6px; background: none; cursor: pointer; }
+        .vs-look { margin-top: .6rem; border-top: 1px dashed #1e2a38; padding-top: .5rem; }
+        .vs-look summary { cursor: pointer; color: #38bdf8; font-size: .78rem; }
+        .vs-looks { display: flex; flex-wrap: wrap; gap: .3rem; margin: .6rem 0 .2rem; }
+        .vs-looks button { background: #0d1117; border: 1px solid #1e2a38; color: #94a3b8; padding: .28rem .65rem; border-radius: 100px; font-size: .74rem; cursor: pointer; font-family: inherit; }
+        .vs-looks button.on { border-color: #38bdf8; color: #7dd3fc; background: rgba(56,189,248,.08); }
+        .vs-fxrow { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem; margin-top: .6rem; }
+        .vs-reset { margin-left: auto; background: #1e2a38; color: #cbd5e1; border: 0; padding: .3rem .7rem; border-radius: 8px; font-size: .74rem; cursor: pointer; font-family: inherit; }
         .vs-hint { color: #475569; font-size: .82rem; margin: .9rem 0 0; text-align: center; }
         @media (max-width: 860px) { .vs-grid { grid-template-columns: 1fr; } .vs-wrap { padding: 2rem 1rem 3rem; } .vs-stage { max-height: 420px; } }
       `}</style>

@@ -20,6 +20,8 @@ export default function Navbar() {
   const dropdownRef = useRef(null)
   const toolsRef = useRef(null)
   const tools = liveTools()
+  const hasNew = tools.some(t => t.isNew)
+  const newPill = { fontSize: '0.55rem', fontWeight: 800, letterSpacing: '0.06em', color: '#1a0f00', background: 'linear-gradient(135deg, #ffb347, #ff7a1a)', padding: '0.1rem 0.4rem', borderRadius: '100px', marginLeft: '0.4rem', verticalAlign: 'middle' }
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -184,7 +186,7 @@ export default function Navbar() {
                   gap: '0.3rem',
                   color: toolsOpen ? '#f1f5f9' : '#94a3b8',
                 }}>
-                Tools
+                Tools{hasNew && <span style={{ ...newPill, marginLeft: '0.15rem' }}>NEW</span>}
                 <span style={{
                   fontSize: '0.6rem',
                   transform: toolsOpen ? 'rotate(180deg)' : 'rotate(0deg)',
@@ -236,12 +238,13 @@ export default function Navbar() {
                         borderRadius: '8px',
                         textDecoration: 'none',
                         transition: 'background 0.15s',
+                        background: t.isNew ? 'rgba(255,140,30,0.08)' : 'transparent',
                       }}
                       onMouseEnter={e => e.currentTarget.style.background = '#1e2a38'}
-                      onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                      onMouseLeave={e => e.currentTarget.style.background = t.isNew ? 'rgba(255,140,30,0.08)' : 'transparent'}>
                       <span style={{ fontSize: '1.1rem', width: '24px', textAlign: 'center', flexShrink: 0 }}>{t.icon}</span>
                       <div>
-                        <p style={{ color: '#e2e8f0', fontSize: '0.83rem', fontWeight: 600, fontFamily: 'Syne, sans-serif', marginBottom: '0.1rem' }}>{t.name}</p>
+                        <p style={{ color: '#e2e8f0', fontSize: '0.83rem', fontWeight: 600, fontFamily: 'Syne, sans-serif', marginBottom: '0.1rem' }}>{t.name}{t.isNew && <span style={newPill}>NEW</span>}</p>
                         <p style={{ color: '#475569', fontSize: '0.72rem' }}>{t.desc}</p>
                       </div>
                     </Link>
@@ -389,7 +392,7 @@ export default function Navbar() {
                   {tools.map(t => (
                     <Link key={t.slug} href={t.href} onClick={() => setMenuOpen(false)}
                       style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#64748b', textDecoration: 'none', fontSize: '0.88rem', padding: '0.4rem 0' }}>
-                      <span>{t.icon}</span> {t.name}
+                      <span>{t.icon}</span> {t.name}{t.isNew && <span style={newPill}>NEW</span>}
                     </Link>
                   ))}
                 </div>
