@@ -9,7 +9,7 @@ const ROWS = [['maker', 'Maker'], ['country', 'Country'], ['use', 'Best for'], [
 const USES = ['All', 'Home', 'Industrial', 'Developer', 'Warehouse']
 
 const faqs = [
-  { q: 'How does the robot comparison tool work?', a: 'Pick up to three humanoid robots and see maker, country, best use, price and availability side by side. You can filter by use and sort by known price.' },
+  { q: 'How does the robot comparison tool work?', a: 'Pick up to three humanoid robots and see maker, country, best use, price and availability side by side. Type your budget to see only robots priced at or under that amount, filter by use, and sort by known price.' },
   { q: 'Where does the data come from?', a: 'It comes from our own research article on humanoid robots, listed on this page with its date. Where a company has not published a figure, the tool says so instead of guessing.' },
   { q: 'Why do many robots have no price?', a: 'Most humanoid robots are sold to companies by quotation, and prices are not made public. We only show prices that are publicly reported.' },
   { q: 'Can I buy a humanoid robot today?', a: 'A few developer and home models are on sale or open for orders, such as the Unitree G1 and 1X NEO. Many others are sold only to business customers. Check availability with the maker.' },
@@ -21,13 +21,17 @@ export default function RobotCompare() {
   const [use, setUse] = useState('All')
   const [sort, setSort] = useState('name')
   const [sel, setSel] = useState(['unitree-g1', 'neo'])
+  const [budget, setBudget] = useState('')
+  const [unpriced, setUnpriced] = useState(false)
+  const cap = parseFloat(budget) > 0 ? parseFloat(budget) : 0
 
   const list = useMemo(() => {
     let l = ROBOTS.filter(r => use === 'All' || r.use.toLowerCase().includes(use.toLowerCase()))
+    if (cap) l = l.filter(r => (r.priceFrom != null ? r.priceFrom <= cap : unpriced))
     if (sort === 'name') l = [...l].sort((a, b) => a.name.localeCompare(b.name))
     else l = [...l].sort((a, b) => (a.priceFrom ?? Infinity) - (b.priceFrom ?? Infinity))
     return l
-  }, [use, sort])
+  }, [use, sort, cap, unpriced])
 
   const toggle = id => setSel(s => s.includes(id) ? s.filter(x => x !== id) : s.length >= 3 ? s : [...s, id])
   const chosen = sel.map(id => ROBOTS.find(r => r.id === id)).filter(Boolean)
@@ -57,6 +61,12 @@ export default function RobotCompare() {
               <option value="price">Sort: Lowest known price</option>
             </select>
           </div>
+          <div className="rc-budget">
+            <label htmlFor="rc-budget">My budget: robots priced under (US$)</label>
+            <input id="rc-budget" type="number" inputMode="decimal" min="0" placeholder="e.g. 20000" value={budget} onChange={e => setBudget(e.target.value)} />
+            <label className="rc-check"><input type="checkbox" checked={unpriced} onChange={e => setUnpriced(e.target.checked)} /> Also show robots with no public price</label>
+          </div>
+          {cap > 0 && <p className="rc-hint" id="rc-count">{list.length} robot{list.length === 1 ? '' : 's'} at or under ${cap.toLocaleString('en-US')} (starting price). Most business robots are sold by quotation, so they are hidden unless you tick the box above.</p>}
           <p className="rc-hint">Selected {sel.length} of 3. Tap a robot to add or remove it.</p>
           <div className="rc-list">
             {list.map(r => (
@@ -64,7 +74,7 @@ export default function RobotCompare() {
                 <b>{r.name}</b><span>{r.maker}</span>
               </button>
             ))}
-            {list.length === 0 && <p className="rc-hint">No robots match this filter.</p>}
+            {list.length === 0 && <p className="rc-hint">No robots match. Try a higher budget or another use type.</p>}
           </div>
         </section>
 
@@ -113,6 +123,11 @@ export default function RobotCompare() {
         .rc-chips button { background: #080d14; border: 1px solid #1e2a38; color: #94a3b8; padding: .45rem .95rem; border-radius: 100px; font-size: .85rem; font-weight: 600; cursor: pointer; font-family: inherit; }
         .rc-chips button.on { border-color: #00ff88; color: #00ff88; background: rgba(0,255,136,.07); }
         .rc-bar select { box-sizing: border-box; padding: .5rem .8rem; background: #080d14; border: 1px solid #1e2a38; border-radius: 10px; color: #e2e8f0; font-family: inherit; }
+        .rc-budget { margin-top: 1rem; display: flex; flex-direction: column; gap: .5rem; }
+        .rc-budget label { color: #94a3b8; font-size: .85rem; font-weight: 600; }
+        .rc-budget input[type=number] { box-sizing: border-box; width: 100%; max-width: 260px; padding: .65rem .85rem; background: #080d14; border: 1px solid #1e2a38; border-radius: 10px; color: #e2e8f0; font-size: 1rem; font-family: inherit; outline: none; }
+        .rc-budget input[type=number]:focus { border-color: #0ea5e9; }
+        .rc-budget .rc-check { display: flex; gap: .5rem; align-items: center; font-weight: 400; }
         .rc-hint { color: #475569; font-size: .82rem; margin: .8rem 0; }
         .rc-center { text-align: center; }
         .rc-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: .6rem; }
