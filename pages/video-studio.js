@@ -1,0 +1,290 @@
+// pages/video-studio.js  (Video Studio, file 2 of 3: the editor + live preview)
+// Stand-alone: depends only on Layout and lib/video-studio/transitions.js. Not linked from tools.js or the sitemap.
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
+import Head from 'next/head'
+import Layout from '../components/Layout'
+import { TRANSITIONS, getTransition, drawCover } from '../lib/video-studio/transitions'
+
+const RATIOS = { '16:9': [960, 540], '9:16': [540, 960], '1:1': [720, 720] }
+const MAX_CLIPS = 12
+const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return m + ':' + String(Math.floor(s % 60)).padStart(2, '0') + '.' + String(Math.floor((s % 1) * 10)) }
+let uid = 1
+
+export default function VideoStudio() {
+  const [clips, setClips] = useState([])
+  const [ratio, setRatio] = useState('16:9')
+  const [time, setTime] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const [muted, setMuted] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [drag, setDrag] = useState(false)
+  const canvas = useRef(null)
+  const tl = useRef({ items: [], total: 0 })
+  const tRef = useRef(0)
+  const playRef = useRef(false)
+  const last = useRef(0)
+  const raf = useRef(0)
+  const lastUi = useRef(0)
+  const mutedRef = useRef(false)
+
+  // ---- timeline: clip i starts where clip i-1 ends, minus the transition overlap ----
+  const timeline = useMemo(() => {
+    const items = []; let cursor = 0
+    clips.forEach((c, i) => {
+      const len = c.kind === 'video' ? Math.max(0.1, c.outT - c.inT) : c.secs
+      const next = clips[i + 1]
+      const ov = next && c.tr.id !== 'none' ? Math.min(c.tr.d, len * 0.9, (next.kind === 'video' ? Math.max(0.1, next.outT - next.inT) : next.secs) * 0.9) : 0
+      items.push({ clip: c, start: cursor, len, ov })
+      cursor += len - ov
+    })
+    const last = items[items.length - 1]
+    return { items, total: last ? last.start + last.len : 0 }
+  }, [clips])
+  useEffect(() => { tl.current = timeline }, [timeline])
+  useEffect(() => { mutedRef.current = muted }, [muted])
+
+  const [W, H] = RATIOS[ratio]
+
+  // ---- draw one frame at time t ----
+  const draw = useCallback((t) => {
+    const cv = canvas.current; if (!cv) return
+    const ctx = cv.getContext('2d'), { items } = tl.current
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height)
+    if (!items.length) return
+    let i = items.findIndex((it, k) => t < it.start + it.len || k === items.length - 1)
+    if (i < 0) i = items.length - 1
+    const it = items[i], tt = Math.min(t, tl.current.total)
+    const src = x => x.clip.el
+    const next = items[i + 1]
+    if (next && it.ov > 0 && tt >= it.start + it.len - it.ov) {
+      const p = (tt - (it.start + it.len - it.ov)) / it.ov
+      getTransition(it.clip.tr.id).draw(ctx, cv.width, cv.height, src(it), src(next), Math.min(1, Math.max(0, p)), { color: it.clip.tr.color })
+    } else {
+      drawCover(ctx, src(it), 0, 0, cv.width, cv.height)
+    }
+  }, [])
+
+  // keep <video> elements in step with the timeline
+  const syncVideos = useCallback((t, isPlaying) => {
+    for (const it of tl.current.items) {
+      const c = it.clip; if (c.kind !== 'video') continue
+      const needed = t >= it.start - 0.05 && t < it.start + it.len
+      const local = c.inT + Math.min(Math.max(0, t - it.start), it.len)
+      const v = c.el
+      v.muted = mutedRef.current
+      if (needed) {
+        if (Math.abs(v.currentTime - local) > (isPlaying ? 0.3 : 0.02)) { try { v.currentTime = local } catch (e) {} }
+        if (isPlaying && v.paused) v.play().catch(() => {})
+        if (!isPlaying && !v.paused) v.pause()
+      } else if (!v.paused) v.pause()
+    }
+  }, [])
+
+  const loop = useCallback((now) => {
+    if (!playRef.current) return
+    const dt = (now - last.current) / 1000; last.current = now
+    tRef.current += dt
+    if (tRef.current >= tl.current.total) { tRef.current = tl.current.total; playRef.current = false; setPlaying(false); syncVideos(tRef.current, false) }
+    else syncVideos(tRef.current, true)
+    draw(tRef.current)
+    if (now - lastUi.current > 90) { lastUi.current = now; setTime(tRef.current) }
+    if (playRef.current) raf.current = requestAnimationFrame(loop)
+    else setTime(tRef.current)
+  }, [draw, syncVideos])
+
+  const play = () => {
+    if (!tl.current.total) return
+    if (tRef.current >= tl.current.total - 0.05) tRef.current = 0
+    playRef.current = true; setPlaying(true); last.current = performance.now(); raf.current = requestAnimationFrame(loop)
+  }
+  const pause = () => { playRef.current = false; setPlaying(false); cancelAnimationFrame(raf.current); syncVideos(tRef.current, false) }
+  const seek = t => { tRef.current = t; setTime(t); syncVideos(t, false); draw(t) }
+
+  // redraw when the project changes
+  useEffect(() => {
+    const cv = canvas.current; if (cv) { cv.width = W; cv.height = H }
+    if (tRef.current > timeline.total) tRef.current = timeline.total
+    syncVideos(tRef.current, false); draw(tRef.current); setTime(tRef.current)
+  }, [timeline, W, H, draw, syncVideos])
+  useEffect(() => () => { cancelAnimationFrame(raf.current); tl.current.items.forEach(i => { try { URL.revokeObjectURL(i.clip.url) } catch (e) {} }) }, [])
+
+  // ---- add files ----
+  const addFiles = async (fl) => {
+    setMsg('')
+    const files = [...fl].filter(f => f.type.startsWith('video/') || f.type.startsWith('image/'))
+    if (!files.length) { setMsg('Please choose video or image files.'); return }
+    const room = MAX_CLIPS - clips.length
+    if (files.length > room) setMsg(`Up to ${MAX_CLIPS} clips for now. Extra files were skipped.`)
+    const out = []
+    for (const f of files.slice(0, Math.max(0, room))) {
+      const url = URL.createObjectURL(f)
+      try {
+        if (f.type.startsWith('image/')) {
+          const el = new Image(); el.src = url; await el.decode()
+          out.push({ id: uid++, kind: 'image', name: f.name, url, el, secs: 3, thumb: url, tr: { id: 'fade', d: 0.8, color: '#ff7a1a' } })
+        } else {
+          const el = document.createElement('video'); el.src = url; el.muted = true; el.playsInline = true; el.preload = 'auto'; el.crossOrigin = 'anonymous'
+          await new Promise((res, rej) => { el.onloadedmetadata = res; el.onerror = () => rej(new Error('bad')) })
+          if (!isFinite(el.duration)) throw new Error('bad')
+          el.addEventListener('seeked', () => { if (!playRef.current) draw(tRef.current) })
+          out.push({ id: uid++, kind: 'video', name: f.name, url, el, dur: el.duration, inT: 0, outT: Math.round(el.duration * 10) / 10, thumb: null, tr: { id: 'fade', d: 0.8, color: '#ff7a1a' } })
+        }
+      } catch (e) { URL.revokeObjectURL(url); setMsg(`Could not open "${f.name}". Try an MP4 or WebM video, or a JPG/PNG image.`) }
+    }
+    if (out.length) setClips(c => [...c, ...out])
+    // thumbnails for videos
+    for (const c of out) if (c.kind === 'video') {
+      try {
+        const v = document.createElement('video'); v.muted = true; v.src = c.url; v.preload = 'auto'
+        await new Promise(r => { v.onloadeddata = r; v.onerror = r })
+        v.currentTime = Math.min(0.2, c.dur / 2); await new Promise(r => { v.onseeked = r; setTimeout(r, 1500) })
+        const t = document.createElement('canvas'); t.width = 160; t.height = 90; drawCover(t.getContext('2d'), v, 0, 0, 160, 90)
+        const data = t.toDataURL('image/jpeg', 0.7); setClips(cs => cs.map(x => (x.id === c.id ? { ...x, thumb: data } : x)))
+      } catch (e) {}
+    }
+  }
+
+  const upd = (id, patch) => setClips(cs => cs.map(c => (c.id === id ? { ...c, ...patch } : c)))
+  const updTr = (id, patch) => setClips(cs => cs.map(c => (c.id === id ? { ...c, tr: { ...c.tr, ...patch } } : c)))
+  const move = (i, d) => setClips(cs => { const n = [...cs]; const j = i + d; if (j < 0 || j >= n.length) return n; [n[i], n[j]] = [n[j], n[i]]; return n })
+  const remove = id => { pause(); setClips(cs => { const c = cs.find(x => x.id === id); if (c) URL.revokeObjectURL(c.url); return cs.filter(x => x.id !== id) }) }
+
+  return (
+    <Layout title="Video Studio" description="Join clips and add transitions in your browser." canonical="https://thetechgenai.com/video-studio/">
+      <Head><meta name="robots" content="noindex" /></Head>
+      <div className="vs-wrap">
+        <header className="vs-head">
+          <p className="vs-eyebrow">Video Studio · Beta</p>
+          <h1>Make a video from <span>clips & photos</span></h1>
+          <p className="vs-sub">Add clips, pick a transition between each one, and preview the result. Everything stays on your device.</p>
+        </header>
+
+        <div className="vs-grid">
+          <section className="vs-card vs-prev">
+            <div className="vs-stage" style={{ aspectRatio: `${W} / ${H}` }}>
+              <canvas ref={canvas} width={W} height={H} aria-label="Video preview" />
+              {!clips.length && <p className="vs-empty">Add a video or photo to start</p>}
+            </div>
+            <div className="vs-ctrl">
+              <button className="vs-play" onClick={playing ? pause : play} disabled={!clips.length} aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
+              <input type="range" aria-label="Seek" min="0" max={Math.max(0.1, timeline.total)} step="0.01" value={Math.min(time, timeline.total)} disabled={!clips.length}
+                onChange={e => { if (playing) pause(); seek(+e.target.value) }} />
+              <span className="vs-time">{fmtT(time)} / {fmtT(timeline.total)}</span>
+            </div>
+            <div className="vs-opts">
+              <div className="vs-seg" role="group" aria-label="Shape">
+                {Object.keys(RATIOS).map(r => <button key={r} className={ratio === r ? 'on' : ''} onClick={() => setRatio(r)}>{r}</button>)}
+              </div>
+              <label className="vs-check"><input type="checkbox" checked={muted} onChange={e => setMuted(e.target.checked)} /> Mute preview</label>
+              <button className="vs-exp" disabled title="Export arrives in the next file">Export (coming next)</button>
+            </div>
+            {msg && <p className="vs-msg" role="alert">{msg}</p>}
+          </section>
+
+          <section className="vs-card vs-tl">
+            <label className={`vs-drop${drag ? ' on' : ''}`} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={e => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}>
+              <input id="vs-file" type="file" accept="video/*,image/*" multiple onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
+              <b>＋ Add videos or photos</b><span>Drop them here too. Up to {MAX_CLIPS} clips.</span>
+            </label>
+
+            <ol className="vs-list">
+              {clips.map((c, i) => (
+                <li key={c.id}>
+                  <div className="vs-clip">
+                    <div className="vs-th">{c.thumb ? <img src={c.thumb} alt="" /> : <span>🎞️</span>}</div>
+                    <div className="vs-ci">
+                      <b title={c.name}>{i + 1}. {c.name}</b>
+                      <span>{c.kind === 'video' ? `Video · ${fmtT(c.outT - c.inT)} used of ${fmtT(c.dur)}` : 'Photo'}</span>
+                    </div>
+                    <div className="vs-cb">
+                      <button aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+                      <button aria-label="Move down" disabled={i === clips.length - 1} onClick={() => move(i, 1)}>↓</button>
+                      <button aria-label="Remove clip" onClick={() => remove(c.id)}>✕</button>
+                    </div>
+                  </div>
+                  {c.kind === 'image' ? (
+                    <label className="vs-row">Show for {c.secs}s
+                      <input type="range" min="1" max="10" step="0.5" value={c.secs} onChange={e => upd(c.id, { secs: +e.target.value })} />
+                    </label>
+                  ) : (
+                    <div className="vs-trim">
+                      <label className="vs-row">Start {fmtT(c.inT)}
+                        <input type="range" min="0" max={Math.max(0, c.dur - 0.2)} step="0.1" value={c.inT} onChange={e => upd(c.id, { inT: Math.min(+e.target.value, c.outT - 0.2) })} />
+                      </label>
+                      <label className="vs-row">End {fmtT(c.outT)}
+                        <input type="range" min="0.2" max={c.dur} step="0.1" value={c.outT} onChange={e => upd(c.id, { outT: Math.max(+e.target.value, c.inT + 0.2) })} />
+                      </label>
+                    </div>
+                  )}
+                  {i < clips.length - 1 && (
+                    <div className="vs-tr">
+                      <span>Then</span>
+                      <select aria-label={`Transition after clip ${i + 1}`} value={c.tr.id} onChange={e => updTr(c.id, { id: e.target.value })}>
+                        <option value="none">Cut (no transition)</option>
+                        {TRANSITIONS.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </select>
+                      {c.tr.id !== 'none' && <label className="vs-dur">{c.tr.d.toFixed(1)}s<input aria-label="Transition length" type="range" min="0.3" max="2.5" step="0.1" value={c.tr.d} onChange={e => updTr(c.id, { d: +e.target.value })} /></label>}
+                      {getTransition(c.tr.id).hasColor && c.tr.id !== 'none' && <input aria-label="Effect color" className="vs-color" type="color" value={c.tr.color} onChange={e => updTr(c.id, { color: e.target.value })} />}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ol>
+            {!clips.length && <p className="vs-hint">Your clips will appear here. Add at least two to try a transition.</p>}
+          </section>
+        </div>
+      </div>
+      <style jsx global>{`
+        .vs-wrap { max-width: 1100px; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+        .vs-head { text-align: center; max-width: 680px; margin: 0 auto 1.8rem; }
+        .vs-eyebrow { color: #ff8c1e; font-family: 'JetBrains Mono', monospace; font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; margin-bottom: .75rem; }
+        .vs-head h1 { font-family: 'Syne', sans-serif; font-weight: 800; font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.15; color: #f1f5f9; margin-bottom: .8rem; }
+        .vs-head h1 span { background: linear-gradient(135deg, #ff8c1e, #ffd27a); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .vs-sub { color: #64748b; line-height: 1.65; }
+        .vs-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 1.2rem; align-items: start; }
+        .vs-card { background: #0d1117; border: 1px solid #1e2a38; border-radius: 16px; padding: 1.1rem; }
+        .vs-stage { position: relative; width: 100%; max-height: 520px; margin: 0 auto; background: #000; border-radius: 12px; overflow: hidden; display: flex; }
+        .vs-prev .vs-stage { max-width: 100%; }
+        .vs-stage canvas { width: 100%; height: 100%; display: block; }
+        .vs-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #475569; font-size: .95rem; margin: 0; }
+        .vs-ctrl { display: flex; align-items: center; gap: .7rem; margin-top: .8rem; }
+        .vs-ctrl input[type=range] { flex: 1; accent-color: #ff8c1e; }
+        .vs-play { width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 0; background: linear-gradient(135deg, #ff8c1e, #e0560c); color: #fff; font-size: 1rem; cursor: pointer; flex-shrink: 0; }
+        .vs-play:disabled { opacity: .4; cursor: default; }
+        .vs-time { color: #94a3b8; font-family: 'JetBrains Mono', monospace; font-size: .74rem; white-space: nowrap; }
+        .vs-opts { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; margin-top: .9rem; }
+        .vs-seg { display: flex; gap: .35rem; }
+        .vs-seg button { background: #080d14; border: 1px solid #1e2a38; color: #94a3b8; padding: .38rem .85rem; border-radius: 100px; font-size: .8rem; font-weight: 600; cursor: pointer; font-family: inherit; }
+        .vs-seg button.on { border-color: #ff8c1e; color: #ffb347; background: rgba(255,140,30,.08); }
+        .vs-check { display: flex; align-items: center; gap: .4rem; color: #94a3b8; font-size: .82rem; }
+        .vs-exp { margin-left: auto; background: #1e2a38; color: #64748b; border: 0; padding: .5rem 1rem; border-radius: 8px; font-size: .82rem; font-family: inherit; }
+        .vs-msg { color: #fbbf24; font-size: .85rem; margin: .8rem 0 0; }
+        .vs-drop { display: flex; flex-direction: column; align-items: center; gap: .25rem; text-align: center; border: 2px dashed #2a3547; border-radius: 12px; padding: 1.2rem 1rem; color: #94a3b8; cursor: pointer; position: relative; }
+        .vs-drop.on, .vs-drop:hover { border-color: #ff8c1e; background: rgba(255,140,30,.05); }
+        .vs-drop b { color: #ffb347; } .vs-drop span { font-size: .78rem; color: #475569; }
+        .vs-drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+        .vs-list { list-style: none; padding: 0; margin: .9rem 0 0; display: flex; flex-direction: column; gap: .7rem; }
+        .vs-list > li { background: #080d14; border: 1px solid #1e2a38; border-radius: 12px; padding: .7rem; }
+        .vs-clip { display: flex; align-items: center; gap: .6rem; }
+        .vs-th { width: 64px; height: 36px; border-radius: 6px; overflow: hidden; background: #111827; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .vs-th img { width: 100%; height: 100%; object-fit: cover; }
+        .vs-ci { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+        .vs-ci b { color: #e2e8f0; font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .vs-ci span { color: #64748b; font-size: .72rem; }
+        .vs-cb { display: flex; gap: .25rem; }
+        .vs-cb button { width: 1.8rem; height: 1.8rem; border-radius: 6px; border: 1px solid #1e2a38; background: #0d1117; color: #94a3b8; cursor: pointer; font-family: inherit; }
+        .vs-cb button:disabled { opacity: .3; cursor: default; }
+        .vs-row { display: flex; align-items: center; gap: .6rem; color: #94a3b8; font-size: .76rem; margin-top: .55rem; }
+        .vs-row input { flex: 1; accent-color: #0ea5e9; min-width: 0; }
+        .vs-row { white-space: nowrap; }
+        .vs-tr { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-top: .65rem; padding-top: .6rem; border-top: 1px dashed #1e2a38; color: #ffb347; font-size: .78rem; }
+        .vs-tr select { background: #0d1117; border: 1px solid #2a3547; color: #e2e8f0; padding: .35rem .5rem; border-radius: 8px; font-family: inherit; font-size: .82rem; }
+        .vs-dur { display: flex; align-items: center; gap: .4rem; color: #94a3b8; }
+        .vs-dur input { width: 80px; accent-color: #ff8c1e; }
+        .vs-color { width: 2rem; height: 1.8rem; padding: 0; border: 1px solid #2a3547; border-radius: 6px; background: none; cursor: pointer; }
+        .vs-hint { color: #475569; font-size: .82rem; margin: .9rem 0 0; text-align: center; }
+        @media (max-width: 860px) { .vs-grid { grid-template-columns: 1fr; } .vs-wrap { padding: 2rem 1rem 3rem; } .vs-stage { max-height: 420px; } }
+      `}</style>
+    </Layout>
+  )
+}
