@@ -2,6 +2,7 @@ import Layout from '../components/Layout'
 import PostCard from '../components/PostCard'
 import Link from 'next/link'
 import { getAllPosts } from '../lib/posts'
+import HomeTools from '../components/HomeTools'
 
 const categories = [
   { name: 'AI News', href: '/category/ai-news', badge: 'badge-ai', icon: '🤖', desc: 'Latest AI breakthroughs & company updates' },
@@ -76,7 +77,7 @@ export default function Home({ posts }) {
           ))}
         </div>
       </section>
-
+<HomeTools />
       {/* Latest Stories */}
       {posts.length > 0 && (
         <section style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 1.5rem 3rem' }}>
