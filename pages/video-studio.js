@@ -8,7 +8,9 @@ import { TRANSITIONS, getTransition, drawCover } from '../lib/video-studio/trans
 import { LOOKS, defaultFx, hasFx, applyLook, filtersSupported } from '../lib/video-studio/effects'
 
 const RATIOS = { '16:9': [960, 540], '9:16': [540, 960], '1:1': [720, 720] }
-const MAX_CLIPS = 12
+const MAX_CLIPS = 20
+const RULER = 26, LANE = 46, GAP = 4
+const fmtTick = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0')
 // export formats in order of preference (MP4 where the browser can record it, otherwise WebM)
 const MIMES = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
 const kb = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB')
@@ -47,6 +49,13 @@ export default function VideoStudio() {
   const recRef = useRef(null)
   const audioRef = useRef(null)
   const endRef = useRef(null)
+  const [sel, setSel] = useState(null)
+  const [pps, setPps] = useState(60)
+  const [dragUi, setDragUi] = useState(null)
+  const dragRef = useRef(null)
+  const scrollRef = useRef(null)
+  const innerRef = useRef(null)
+  const kbRef = useRef(null)
 
   // ---- timeline: clip i starts where clip i-1 ends, minus the transition overlap ----
   const timeline = useMemo(() => {
@@ -237,7 +246,104 @@ export default function VideoStudio() {
   const updFx = (id, patch) => setClips(cs => cs.map(c => (c.id === id ? { ...c, fx: { ...c.fx, ...patch } } : c)))
   const updTr = (id, patch) => setClips(cs => cs.map(c => (c.id === id ? { ...c, tr: { ...c.tr, ...patch } } : c)))
   const move = (i, d) => setClips(cs => { const n = [...cs]; const j = i + d; if (j < 0 || j >= n.length) return n; [n[i], n[j]] = [n[j], n[i]]; return n })
-  const remove = id => { pause(); setClips(cs => { const c = cs.find(x => x.id === id); if (c) URL.revokeObjectURL(c.url); return cs.filter(x => x.id !== id) }) }
+  const remove = id => {
+    if (exportingRef.current) return
+    pause(); setSel(s => (s === id ? null : s))
+    setClips(cs => { const c = cs.find(x => x.id === id); if (c && !cs.some(x => x.id !== id && x.url === c.url)) URL.revokeObjectURL(c.url); return cs.filter(x => x.id !== id) })
+  }
+
+  // ---- timeline editing ----
+  const newVideoEl = url => {
+    const el = document.createElement('video'); el.src = url; el.muted = true; el.playsInline = true; el.preload = 'auto'; el.crossOrigin = 'anonymous'
+    el.addEventListener('seeked', () => { if (!playRef.current) draw(tRef.current) })
+    el.addEventListener('loadeddata', () => { if (!playRef.current) { syncVideos(tRef.current, false); draw(tRef.current) } })
+    return el
+  }
+  const splitAt = () => {
+    if (exportingRef.current) return
+    const t = tRef.current
+    const it = tl.current.items.find(x => t > x.start + 0.15 && t < x.start + x.len - 0.15)
+    if (!it) { setMsg('Move the playhead onto a clip (not right at its edge), then press Split.'); return }
+    if (clips.length >= MAX_CLIPS) { setMsg(`Up to ${MAX_CLIPS} clips for now.`); return }
+    pause(); setMsg('')
+    const c = it.clip, local = t - it.start, bid = uid++
+    setClips(cs => {
+      const k = cs.findIndex(x => x.id === c.id); if (k < 0) return cs
+      const n = [...cs]
+      if (c.kind === 'video') {
+        const mid = c.inT + local
+        n.splice(k, 1, { ...c, outT: mid, tr: { ...c.tr, id: 'none' } }, { ...c, id: bid, el: newVideoEl(c.url), inT: mid, fx: { ...c.fx }, tr: { ...c.tr } })
+      } else {
+        n.splice(k, 1, { ...c, secs: local, tr: { ...c.tr, id: 'none' } }, { ...c, id: bid, secs: c.secs - local, fx: { ...c.fx }, tr: { ...c.tr } })
+      }
+      return n
+    })
+    setSel(bid)
+  }
+  const trimClip = (id, side, dx, o) => setClips(cs => cs.map(c => {
+    if (c.id !== id) return c
+    if (c.kind === 'video') return side === 'L' ? { ...c, inT: Math.min(Math.max(0, o.inT + dx), c.outT - 0.2) } : { ...c, outT: Math.max(Math.min(c.dur, o.outT + dx), c.inT + 0.2) }
+    return { ...c, secs: Math.min(30, Math.max(0.5, side === 'L' ? o.secs - dx : o.secs + dx)) }
+  }))
+  const tFromEvent = e => { const r = innerRef.current.getBoundingClientRect(); return Math.min(tl.current.total, Math.max(0, (e.clientX - r.left) / pps)) }
+  const scrubTo = e => { if (exportingRef.current) return; if (playRef.current) pause(); seek(tFromEvent(e)) }
+  const onInnerDown = e => { if (e.button > 0) return; dragRef.current = { mode: 'scrub' }; e.currentTarget.setPointerCapture(e.pointerId); scrubTo(e) }
+  const onInnerMove = e => { if (dragRef.current && dragRef.current.mode === 'scrub') scrubTo(e) }
+  const onInnerUp = () => { if (dragRef.current && dragRef.current.mode === 'scrub') dragRef.current = null }
+  const onBlockDown = (e, it, i) => {
+    if (e.button > 0) return
+    e.stopPropagation(); setSel(it.clip.id)
+    if (exportingRef.current) return
+    dragRef.current = { mode: 'move', id: it.clip.id, i, x0: e.clientX, moved: false, items: tl.current.items.map(x => ({ start: x.start, len: x.len })) }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const onBlockMove = e => {
+    const d = dragRef.current; if (!d || d.mode !== 'move') return
+    const dx = e.clientX - d.x0
+    if (!d.moved && Math.abs(dx) < 5) return
+    d.moved = true; setDragUi({ id: d.id, dx })
+  }
+  const onBlockUp = e => {
+    const d = dragRef.current; if (!d || d.mode !== 'move') return
+    dragRef.current = null; setDragUi(null)
+    if (!d.moved) { scrubTo(e); return }
+    const me = d.items[d.i], center = me.start + me.len / 2 + (e.clientX - d.x0) / pps
+    const to = d.items.filter((o, k) => k !== d.i && o.start + o.len / 2 < center).length
+    if (to !== d.i) setClips(cs => { const n = [...cs]; const [m] = n.splice(d.i, 1); n.splice(to, 0, m); return n })
+  }
+  const onHandleDown = (e, c, side) => {
+    if (e.button > 0 || exportingRef.current) return
+    e.stopPropagation(); setSel(c.id)
+    dragRef.current = { mode: 'trim', id: c.id, side, x0: e.clientX, o: { inT: c.inT, outT: c.outT, secs: c.secs } }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const onHandleMove = e => { const d = dragRef.current; if (d && d.mode === 'trim') trimClip(d.id, d.side, (e.clientX - d.x0) / pps, d.o) }
+  const onHandleUp = () => { if (dragRef.current && dragRef.current.mode === 'trim') dragRef.current = null }
+  const onCancel = () => { dragRef.current = null; setDragUi(null) }
+  const fit = () => { const s = scrollRef.current; if (!s || !tl.current.total) return; setPps(Math.round(Math.min(200, Math.max(20, (s.clientWidth - 40) / tl.current.total)))) }
+
+  kbRef.current = e => {
+    const tag = (e.target && e.target.tagName) || ''
+    if (/INPUT|SELECT|TEXTAREA/.test(tag) || e.metaKey || e.ctrlKey || e.altKey || !tl.current.total || exportingRef.current) return
+    if (e.key === ' ') { if (tag === 'BUTTON' || tag === 'A') return; e.preventDefault(); playRef.current ? pause() : play() }
+    else if (e.key === 's' || e.key === 'S') { e.preventDefault(); splitAt() }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && sel != null) { e.preventDefault(); remove(sel) }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); if (playRef.current) pause(); seek(Math.min(tl.current.total, Math.max(0, tRef.current + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1 : 0.1)))) }
+  }
+  useEffect(() => { const h = e => kbRef.current && kbRef.current(e); window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h) }, [])
+  // keep the playhead in view while playing or zooming
+  useEffect(() => {
+    const s = scrollRef.current; if (!s) return
+    const x = time * pps
+    if (x < s.scrollLeft || x > s.scrollLeft + s.clientWidth - 30) s.scrollLeft = Math.max(0, x - 40)
+  }, [time, pps])
+
+  // lane layout: clips that overlap (for a transition) sit on two rows so you can see the overlap
+  const lanes = []; timeline.items.forEach((it, i) => { lanes.push(i > 0 && timeline.items[i - 1].ov > 0 ? 1 - lanes[i - 1] : 0) })
+  const rows = lanes.includes(1) ? 2 : 1
+  const tlW = Math.max(320, timeline.total * pps + 80), tlH = RULER + rows * LANE + (rows - 1) * GAP + 12
+  const tickStep = [0.5, 1, 2, 5, 10, 15, 30, 60, 120].find(x => x * pps >= 70) || 120
+  const ticks = []; for (let x = 0; x * pps < tlW; x += tickStep) ticks.push(x)
 
   return (
     <Layout title="Free Online Video Editor: Transitions, Looks & Export" description="Join video clips and photos, add transitions like Fire Portal and Glitch, apply filters and export your video. Free, no watermark, and your files never leave your browser." canonical={SITE_URL}>
@@ -297,7 +403,7 @@ export default function VideoStudio() {
 
             <ol className="vs-list">
               {clips.map((c, i) => (
-                <li key={c.id}>
+                <li key={c.id} className={sel === c.id ? 'sel' : ''} onClick={() => setSel(c.id)}>
                   <div className="vs-clip">
                     <div className="vs-th">{c.thumb ? <img src={c.thumb} alt="" /> : <span>🎞️</span>}</div>
                     <div className="vs-ci">
@@ -356,6 +462,41 @@ export default function VideoStudio() {
             {!clips.length && <p className="vs-hint">Your clips will appear here. Add at least two to try a transition.</p>}
           </section>
         </div>
+
+        <section className="vs-card vs-tlw" aria-label="Timeline">
+          <div className="vs-tlbar">
+            <button onClick={splitAt} disabled={!clips.length || exp.s === 'rec'} title="Split at playhead (S)">✂ Split</button>
+            <button onClick={() => sel != null && remove(sel)} disabled={sel == null || exp.s === 'rec'} title="Delete selected clip (Delete)">🗑 Delete</button>
+            <span className="vs-grow" />
+            <label className="vs-zoom">Zoom<input type="range" aria-label="Timeline zoom" min="20" max="200" value={pps} onChange={e => setPps(+e.target.value)} /></label>
+            <button onClick={fit} disabled={!clips.length}>Fit</button>
+          </div>
+          <div className="vs-tlscroll" ref={scrollRef}>
+            <div className="vs-tlin" ref={innerRef} style={{ width: tlW, height: tlH }} onPointerDown={onInnerDown} onPointerMove={onInnerMove} onPointerUp={onInnerUp} onPointerCancel={onCancel}>
+              {ticks.map(x => <span key={x} className="vs-tick" style={{ left: x * pps }}><i />{fmtTick(x)}</span>)}
+              {timeline.items.map((it, i) => {
+                const c = it.clip, dg = dragUi && dragUi.id === c.id
+                return (
+                  <div key={c.id} className={`vs-blk${sel === c.id ? ' sel' : ''}${dg ? ' drag' : ''}${c.kind === 'image' ? ' img' : ''}`}
+                    style={{ left: it.start * pps, width: Math.max(14, it.len * pps), top: RULER + lanes[i] * (LANE + GAP), height: LANE, backgroundImage: c.thumb ? `url(${c.thumb})` : undefined, transform: dg ? `translateX(${dragUi.dx}px)` : undefined }}
+                    onPointerDown={e => onBlockDown(e, it, i)} onPointerMove={onBlockMove} onPointerUp={onBlockUp} onPointerCancel={onCancel}>
+                    <span className="vs-bl">{i + 1} · {c.name}</span>
+                    <b className="vs-hd l" aria-label="Trim start" onPointerDown={e => onHandleDown(e, c, 'L')} onPointerMove={onHandleMove} onPointerUp={onHandleUp} onPointerCancel={onCancel} />
+                    <b className="vs-hd r" aria-label="Trim end" onPointerDown={e => onHandleDown(e, c, 'R')} onPointerMove={onHandleMove} onPointerUp={onHandleUp} onPointerCancel={onCancel} />
+                  </div>
+                )
+              })}
+              {timeline.items.map((it, i) => it.ov > 0 && (
+                <div key={'t' + it.clip.id} className="vs-chip" title="Transition: click the clip, then change it in the list"
+                  style={{ left: (it.start + it.len - it.ov) * pps, width: Math.max(26, it.ov * pps), top: RULER + LANE - 8, height: 20 }}
+                  onPointerDown={e => { e.stopPropagation(); setSel(it.clip.id) }}>{getTransition(it.clip.tr.id).name}</div>
+              ))}
+              {!clips.length && <p className="vs-tlempty">Clips you add will line up here.</p>}
+              <div className="vs-ph" style={{ left: Math.min(time, timeline.total) * pps }}><i /></div>
+            </div>
+          </div>
+          <p className="vs-hint">Drag a clip to reorder · drag its edges to trim · click the ruler to move the playhead · <kbd>S</kbd> split · <kbd>Del</kbd> delete · <kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> step</p>
+        </section>
 
         <section className="vs-article">
           <h2>A free online video editor that stays private</h2>
@@ -445,6 +586,34 @@ export default function VideoStudio() {
         .vs-looks button.on { border-color: #38bdf8; color: #7dd3fc; background: rgba(56,189,248,.08); }
         .vs-fxrow { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem; margin-top: .6rem; }
         .vs-reset { margin-left: auto; background: #1e2a38; color: #cbd5e1; border: 0; padding: .3rem .7rem; border-radius: 8px; font-size: .74rem; cursor: pointer; font-family: inherit; }
+        .vs-tlw { margin-top: 1.2rem; }
+        .vs-tlbar { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: .7rem; }
+        .vs-tlbar button { background: #131c28; border: 1px solid #1e2a38; color: #cbd5e1; padding: .38rem .8rem; border-radius: 8px; font-size: .8rem; cursor: pointer; font-family: inherit; }
+        .vs-tlbar button:disabled { opacity: .35; cursor: default; }
+        .vs-grow { flex: 1; }
+        .vs-zoom { display: flex; align-items: center; gap: .5rem; color: #94a3b8; font-size: .76rem; }
+        .vs-zoom input { width: 110px; accent-color: #0ea5e9; }
+        .vs-tlscroll { overflow-x: auto; overflow-y: hidden; border: 1px solid #1e2a38; border-radius: 10px; background: #060a10; }
+        .vs-tlin { position: relative; cursor: text; user-select: none; -webkit-user-select: none; touch-action: pan-x; }
+        .vs-tick { position: absolute; top: 0; height: ${'26'}px; font-size: .64rem; color: #64748b; padding-left: 4px; line-height: 12px; pointer-events: none; }
+        .vs-tick i { position: absolute; left: 0; top: 0; width: 1px; height: 100vh; max-height: 14px; background: #2a3547; }
+        .vs-tick { padding-top: 14px; }
+        .vs-blk { position: absolute; border-radius: 8px; border: 1px solid #2f4258; background-color: #1a2635; background-size: auto 100%; background-repeat: repeat-x; overflow: hidden; cursor: grab; touch-action: none; box-sizing: border-box; }
+        .vs-blk.img { border-color: #4a3b66; background-color: #231a35; }
+        .vs-blk.sel { border-color: #38bdf8; box-shadow: 0 0 0 1px #38bdf8; z-index: 3; }
+        .vs-blk.drag { opacity: .85; z-index: 6; cursor: grabbing; }
+        .vs-bl { position: absolute; left: 14px; right: 14px; bottom: 3px; font-size: .66rem; color: #fff; text-shadow: 0 1px 3px #000, 0 0 6px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+        .vs-hd { position: absolute; top: 0; bottom: 0; width: 12px; background: rgba(56,189,248,.0); cursor: ew-resize; touch-action: none; }
+        .vs-hd::after { content: ''; position: absolute; top: 30%; bottom: 30%; width: 3px; border-radius: 2px; background: rgba(255,255,255,.7); }
+        .vs-hd.l { left: 0; } .vs-hd.l::after { left: 4px; }
+        .vs-hd.r { right: 0; } .vs-hd.r::after { right: 4px; }
+        .vs-blk.sel .vs-hd { background: rgba(56,189,248,.35); }
+        .vs-chip { position: absolute; z-index: 4; background: linear-gradient(90deg, #ff8c1e, #ffb347); color: #1a0d00; font-size: .62rem; font-weight: 700; border-radius: 10px; display: flex; align-items: center; justify-content: center; overflow: hidden; white-space: nowrap; cursor: pointer; box-shadow: 0 0 10px rgba(255,140,30,.4); }
+        .vs-tlempty { position: absolute; left: 14px; top: 38px; margin: 0; color: #475569; font-size: .82rem; pointer-events: none; }
+        .vs-ph { position: absolute; top: 0; bottom: 0; width: 0; z-index: 8; pointer-events: none; border-left: 2px solid #ff4d4d; }
+        .vs-ph i { position: absolute; top: 0; left: -7px; width: 12px; height: 12px; background: #ff4d4d; border-radius: 3px 3px 6px 6px; }
+        .vs-tlw kbd { background: #1e2a38; border-radius: 4px; padding: 0 .3rem; font-size: .72rem; color: #cbd5e1; font-family: inherit; margin: 0 .1rem; }
+        .vs-list > li.sel { border-color: #38bdf8; }
         .vs-hint { color: #475569; font-size: .82rem; margin: .9rem 0 0; text-align: center; }
         @media (max-width: 860px) { .vs-grid { grid-template-columns: 1fr; } .vs-wrap { padding: 2rem 1rem 3rem; } .vs-stage { max-height: 420px; } }
       `}</style>
