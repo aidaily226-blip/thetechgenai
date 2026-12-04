@@ -5,7 +5,8 @@ import Head from 'next/head'
 import Link from 'next/link'
 import Layout from '../components/Layout'
 import { TRANSITIONS, getTransition, drawCover } from '../lib/video-studio/transitions'
-import { LOOKS, defaultFx, hasFx, applyLook, filtersSupported } from '../lib/video-studio/effects'
+import { TITLE_ANIMS, defaultTitle, drawTitle } from '../lib/video-studio/titles'
+import { LOOKS, defaultFx, hasFx, applyLook, filtersSupported, filterString } from '../lib/video-studio/effects'
 
 const RATIOS = { '16:9': [960, 540], '9:16': [540, 960], '1:1': [720, 720] }
 const MAX_CLIPS = 20
@@ -20,7 +21,7 @@ const SITE_URL = 'https://thetechgenai.com/video-studio/'
 const faqs = [
   { q: 'Is Video Studio free?', a: 'Yes. It is free, has no watermark and needs no sign-up.' },
   { q: 'Are my videos uploaded?', a: 'No. Your clips stay on your device. Everything is edited and exported inside your browser, so your videos are private.' },
-  { q: 'What can I do with it?', a: 'Join videos and photos, trim clips, add transitions such as Fire Portal, Glitch, Zoom and Wipe, apply looks like black and white or vintage, choose 16:9, 9:16 or 1:1, and export a finished video.' },
+  { q: 'What can I do with it?', a: 'Join videos and photos, trim clips, add animated text titles, add transitions such as Fire Portal, Glitch, Zoom and Wipe, apply looks like black and white or vintage, choose 16:9, 9:16 or 1:1, and export a finished video.' },
   { q: 'Which browser should I use?', a: 'Use Chrome, Edge or Firefox on a computer for the best results. Exporting may not work on some phones or in Safari.' },
   { q: 'How long does exporting take?', a: 'Export records in real time, so a 1-minute video takes about 1 minute. Keep the tab open and visible while it records.' },
   { q: 'What file do I get?', a: 'MP4 where your browser can record it, otherwise WebM. WebM plays in most browsers and editors, and you can convert it to MP4 if you need to share it on some phones.' },
@@ -56,6 +57,11 @@ export default function VideoStudio() {
   const scrollRef = useRef(null)
   const innerRef = useRef(null)
   const kbRef = useRef(null)
+  const [texts, setTexts] = useState([])
+  const [selT, setSelT] = useState(null)
+  const txRef = useRef([])
+  const [tab, setTab] = useState('media')
+  txRef.current = texts
 
   // ---- timeline: clip i starts where clip i-1 ends, minus the transition overlap ----
   const timeline = useMemo(() => {
@@ -99,6 +105,7 @@ export default function VideoStudio() {
     } else {
       drawCover(ctx, src(it), 0, 0, cv.width, cv.height)
     }
+    for (const x of txRef.current) drawTitle(ctx, cv.width, cv.height, x, tt)
   }, [])
 
   // keep <video> elements in step with the timeline
@@ -137,6 +144,7 @@ export default function VideoStudio() {
   const pause = () => { playRef.current = false; setPlaying(false); cancelAnimationFrame(raf.current); syncVideos(tRef.current, false) }
   const seek = t => { tRef.current = t; setTime(t); syncVideos(t, false); draw(t) }
 
+  useEffect(() => { if (!playRef.current) draw(tRef.current) }, [texts, draw])
   // redraw when the project changes
   useEffect(() => {
     const cv = canvas.current; if (cv) { cv.width = W; cv.height = H }
@@ -292,7 +300,7 @@ export default function VideoStudio() {
   const onInnerUp = () => { if (dragRef.current && dragRef.current.mode === 'scrub') dragRef.current = null }
   const onBlockDown = (e, it, i) => {
     if (e.button > 0) return
-    e.stopPropagation(); setSel(it.clip.id)
+    e.stopPropagation(); setSel(it.clip.id); setSelT(null)
     if (exportingRef.current) return
     dragRef.current = { mode: 'move', id: it.clip.id, i, x0: e.clientX, moved: false, items: tl.current.items.map(x => ({ start: x.start, len: x.len })) }
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -320,6 +328,29 @@ export default function VideoStudio() {
   const onHandleMove = e => { const d = dragRef.current; if (d && d.mode === 'trim') trimClip(d.id, d.side, (e.clientX - d.x0) / pps, d.o) }
   const onHandleUp = () => { if (dragRef.current && dragRef.current.mode === 'trim') dragRef.current = null }
   const onCancel = () => { dragRef.current = null; setDragUi(null) }
+  const addText = anim => {
+    if (exportingRef.current || !tl.current.total) return
+    const total = tl.current.total, st = Math.min(tRef.current, Math.max(0, total - 0.5))
+    const id = uid++
+    setTexts(ts => [...ts, { id, ...defaultTitle(st, Math.min(3, Math.max(0.5, total - st))), ...(typeof anim === 'string' ? { anim } : {}) }])
+    setSelT(id); setSel(null)
+  }
+  const updText = (id, patch) => setTexts(ts => ts.map(x => (x.id === id ? { ...x, ...patch } : x)))
+  const delText = id => { setTexts(ts => ts.filter(x => x.id !== id)); setSelT(s => (s === id ? null : s)) }
+  const onTextDown = (e, x, mode) => {
+    if (e.button > 0 || exportingRef.current) return
+    e.stopPropagation(); setSelT(x.id); setSel(null)
+    dragRef.current = { mode, id: x.id, x0: e.clientX, o: { start: x.start, dur: x.dur }, moved: false }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const onTextMove = e => {
+    const d = dragRef.current; if (!d || !/^t/.test(d.mode)) return
+    const dx = (e.clientX - d.x0) / pps, total = tl.current.total
+    if (d.mode === 'tmove') updText(d.id, { start: Math.min(Math.max(0, d.o.start + dx), Math.max(0, total - 0.3)) })
+    else if (d.mode === 'tL') { const st = Math.min(Math.max(0, d.o.start + dx), d.o.start + d.o.dur - 0.3); updText(d.id, { start: st, dur: d.o.start + d.o.dur - st }) }
+    else if (d.mode === 'tR') updText(d.id, { dur: Math.max(0.3, Math.min(total - d.o.start, d.o.dur + dx)) })
+  }
+  const onTextUp = () => { if (dragRef.current && /^t/.test(dragRef.current.mode)) dragRef.current = null }
   const fit = () => { const s = scrollRef.current; if (!s || !tl.current.total) return; setPps(Math.round(Math.min(200, Math.max(20, (s.clientWidth - 40) / tl.current.total)))) }
 
   kbRef.current = e => {
@@ -327,6 +358,7 @@ export default function VideoStudio() {
     if (/INPUT|SELECT|TEXTAREA/.test(tag) || e.metaKey || e.ctrlKey || e.altKey || !tl.current.total || exportingRef.current) return
     if (e.key === ' ') { if (tag === 'BUTTON' || tag === 'A') return; e.preventDefault(); playRef.current ? pause() : play() }
     else if (e.key === 's' || e.key === 'S') { e.preventDefault(); splitAt() }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && selT != null) { e.preventDefault(); delText(selT) }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && sel != null) { e.preventDefault(); remove(sel) }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); if (playRef.current) pause(); seek(Math.min(tl.current.total, Math.max(0, tRef.current + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1 : 0.1)))) }
   }
@@ -341,9 +373,23 @@ export default function VideoStudio() {
   // lane layout: clips that overlap (for a transition) sit on two rows so you can see the overlap
   const lanes = []; timeline.items.forEach((it, i) => { lanes.push(i > 0 && timeline.items[i - 1].ov > 0 ? 1 - lanes[i - 1] : 0) })
   const rows = lanes.includes(1) ? 2 : 1
-  const tlW = Math.max(320, timeline.total * pps + 80), tlH = RULER + rows * LANE + (rows - 1) * GAP + 12
+  const tlW = Math.max(320, timeline.total * pps + 80), tlH = RULER + rows * LANE + (rows - 1) * GAP + 44, txTop = RULER + rows * LANE + (rows - 1) * GAP + 10
   const tickStep = [0.5, 1, 2, 5, 10, 15, 30, 60, 120].find(x => x * pps >= 70) || 120
   const ticks = []; for (let x = 0; x * pps < tlW; x += tickStep) ticks.push(x)
+
+  const selClip = clips.find(c => c.id === sel), selIdx = clips.findIndex(c => c.id === sel)
+  const selText = texts.find(x => x.id === selT)
+  const applyTr = id => {
+    if (!selClip) { setMsg('Click a clip on the timeline first, then pick a transition.'); return }
+    if (selIdx >= clips.length - 1) { setMsg('A transition goes between two clips. Select a clip that has another clip after it.'); return }
+    setMsg(''); updTr(selClip.id, { id })
+    if (id !== 'none') setTimeout(() => { const it = tl.current.items.find(x => x.clip.id === selClip.id); if (it) { seek(Math.max(0, it.start + it.len - it.ov - 0.6)); play() } }, 80)
+  }
+  const applyLookTo = id => {
+    if (!selClip) { setMsg('Click a clip on the timeline first, then pick an effect.'); return }
+    setMsg(''); updFx(selClip.id, { p: id }); if (playRef.current) pause()
+  }
+  const closeExport = () => { if (exp.url) URL.revokeObjectURL(exp.url); setExp({ s: 'idle' }) }
 
   return (
     <Layout title="Free Online Video Editor: Transitions, Looks & Export" description="Join video clips and photos, add transitions like Fire Portal and Glitch, apply filters and export your video. Free, no watermark, and your files never leave your browser." canonical={SITE_URL}>
@@ -351,122 +397,166 @@ export default function VideoStudio() {
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebApplication', name: 'Video Studio', url: SITE_URL, applicationCategory: 'MultimediaApplication', operatingSystem: 'Any (web browser)', description: 'Free online video editor. Join clips, add transitions and filters, and export in your browser.', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, publisher: { '@type': 'Organization', name: 'TheTechGenAI Studios' } }) }} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faqs.map(x => ({ '@type': 'Question', name: x.q, acceptedAnswer: { '@type': 'Answer', text: x.a } })) }) }} />
       </Head>
-      <div className="vs-wrap">
-        <header className="vs-head">
-          <p className="vs-eyebrow">Free Tool · Video Studio</p>
-          <h1>Make a video from <span>clips & photos</span></h1>
-          <p className="vs-sub">Add clips, pick a transition between each one, and preview the result. Everything stays on your device.</p>
-        </header>
+      <div className="vs-app">
+        <div className="vs-top">
+          <h1 className="vs-brand">Video Studio <small>Free online video editor</small></h1>
+          <div className="vs-topr">
+            <div className="vs-seg" role="group" aria-label="Shape">
+              {Object.keys(RATIOS).map(r => <button key={r} className={ratio === r ? 'on' : ''} onClick={() => setRatio(r)}>{r}</button>)}
+            </div>
+            <label className="vs-check"><input type="checkbox" checked={muted} onChange={e => setMuted(e.target.checked)} /> Mute</label>
+            <button className="vs-exp" onClick={startExport} disabled={!clips.length || exp.s === 'rec'}>Export</button>
+          </div>
+        </div>
+        {msg && <p className="vs-msg vs-toast" role="alert">{msg}</p>}
 
-        <div className="vs-grid">
-          <section className="vs-card vs-prev">
-            <div className="vs-stage" style={{ aspectRatio: `${W} / ${H}` }}>
+        <div className="vs-main">
+          <aside className="vs-lib">
+            <div className="vs-tabs" role="tablist">
+              {[['media', '▦', 'Media'], ['text', 'T', 'Text'], ['trans', '⇄', 'Transitions'], ['fx', '✦', 'Effects']].map(([id, ic, nm]) => (
+                <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}><i>{ic}</i>{nm}</button>
+              ))}
+            </div>
+            <div className="vs-libbody">
+              {tab === 'media' && (
+                <>
+                  <label className={`vs-drop${drag ? ' on' : ''}`} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={e => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}>
+                    <input id="vs-file" type="file" accept="video/*,image/*" multiple onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
+                    <b>＋ Import</b><span>Videos or photos. Drop them here too. Up to {MAX_CLIPS} clips.</span>
+                  </label>
+                  <div className="vs-media">
+                    {clips.map((c, i) => (
+                      <div key={c.id} className={`vs-mc${sel === c.id ? ' sel' : ''}`} onClick={() => { setSel(c.id); setSelT(null); const it = tl.current.items[i]; if (it) seek(it.start) }}>
+                        <div className="vs-mth">{c.thumb ? <img src={c.thumb} alt="" /> : <span>🎞️</span>}<em>{c.kind === 'video' ? fmtT(c.outT - c.inT) : fmtT(c.secs)}</em></div>
+                        <b title={c.name}>{i + 1}. {c.name}</b>
+                        <button aria-label={`Remove ${c.name}`} onClick={e => { e.stopPropagation(); remove(c.id) }}>✕</button>
+                      </div>
+                    ))}
+                  </div>
+                  {!clips.length && <p className="vs-hint">Your imported clips show up here and on the timeline.</p>}
+                </>
+              )}
+              {tab === 'text' && (
+                <>
+                  <p className="vs-lh">Click a style to add a title at the playhead.</p>
+                  <div className="vs-tiles">
+                    {TITLE_ANIMS.map(a => <button key={a.id} className="vs-tile txt" disabled={!clips.length || exp.s === 'rec'} onClick={() => addText(a.id)}><span className="pv">Aa</span><b>{a.name}</b></button>)}
+                  </div>
+                  {!clips.length && <p className="vs-hint">Import a clip first.</p>}
+                </>
+              )}
+              {tab === 'trans' && (
+                <>
+                  <p className="vs-lh">{selClip ? (selIdx < clips.length - 1 ? `Transition after “${selClip.name}”` : 'Select a clip that has another clip after it.') : 'Select a clip on the timeline, then pick a transition.'}</p>
+                  <div className="vs-tiles">
+                    {[{ id: 'none', name: 'Cut' }, ...TRANSITIONS].map((t, k) => (
+                      <button key={t.id} className={`vs-tile${selClip && selClip.tr.id === t.id && selIdx < clips.length - 1 ? ' on' : ''}${t.id === 'fire-portal' ? ' fire' : ''}`} onClick={() => applyTr(t.id)}>
+                        <span className="pv" style={{ background: t.id === 'fire-portal' ? undefined : `linear-gradient(135deg, hsl(${(k * 37) % 360},60%,38%) 50%, hsl(${(k * 37 + 60) % 360},60%,22%) 50%)` }}>{t.id === 'none' ? '| |' : ''}</span><b>{t.name}</b>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              {tab === 'fx' && (
+                <>
+                  <p className="vs-lh">{selClip ? `Look for “${selClip.name}”` : 'Select a clip on the timeline, then pick an effect.'}</p>
+                  {!filtersSupported() && <p className="vs-msg">Color looks need Chrome, Edge or Firefox.</p>}
+                  <div className="vs-tiles">
+                    {LOOKS.map(l => (
+                      <button key={l.id} className={`vs-tile${selClip && selClip.fx.p === l.id ? ' on' : ''}`} onClick={() => applyLookTo(l.id)}>
+                        <span className="pv fxpv" style={{ filter: filterString({ ...defaultFx(), p: l.id }), backgroundImage: selClip && selClip.thumb ? `url(${selClip.thumb})` : undefined }} /><b>{l.name}</b>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </aside>
+
+          <section className="vs-center">
+            <div className="vs-stage">
               <canvas ref={canvas} width={W} height={H} aria-label="Video preview" />
-              {!clips.length && <p className="vs-empty">Add a video or photo to start</p>}
+              {!clips.length && <p className="vs-empty">Import a video or photo to start</p>}
             </div>
             <div className="vs-ctrl">
               <button className="vs-play" onClick={playing ? pause : play} disabled={!clips.length} aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
+              <span className="vs-time">{fmtT(time)} / {fmtT(timeline.total)}</span>
               <input type="range" aria-label="Seek" min="0" max={Math.max(0.1, timeline.total)} step="0.01" value={Math.min(time, timeline.total)} disabled={!clips.length}
                 onChange={e => { if (playing) pause(); seek(+e.target.value) }} />
-              <span className="vs-time">{fmtT(time)} / {fmtT(timeline.total)}</span>
             </div>
-            <div className="vs-opts">
-              <div className="vs-seg" role="group" aria-label="Shape">
-                {Object.keys(RATIOS).map(r => <button key={r} className={ratio === r ? 'on' : ''} onClick={() => setRatio(r)}>{r}</button>)}
-              </div>
-              <label className="vs-check"><input type="checkbox" checked={muted} onChange={e => setMuted(e.target.checked)} /> Mute preview</label>
-              <button className="vs-exp" onClick={startExport} disabled={!clips.length || exp.s === 'rec'}>Export video</button>
-            </div>
-            {msg && <p className="vs-msg" role="alert">{msg}</p>}
-            {exp.s === 'rec' && (
-              <div className="vs-expbox" role="status">
-                <div className="vs-bar"><i style={{ width: Math.min(100, (time / Math.max(0.1, timeline.total)) * 100) + '%' }} /></div>
-                <p>Exporting… {Math.round(Math.min(100, (time / Math.max(0.1, timeline.total)) * 100))}%. Keep this tab open and in view. It records in real time, so it takes as long as your video.</p>
-                <button onClick={cancelExport}>Cancel</button>
-              </div>
-            )}
-            {exp.s === 'done' && (
-              <div className="vs-expbox done">
-                <video src={exp.url} controls playsInline />
-                <p>Your video is ready ({exp.ext.toUpperCase()}, {kb(exp.size)}).</p>
-                <a className="vs-dl" href={exp.url} download={`my-video.${exp.ext}`}>Download video</a>
-                {exp.ext === 'webm' && <small>WebM plays in Chrome, Edge, Firefox and most editors. For WhatsApp or iPhone you may need to convert it to MP4.</small>}
-              </div>
-            )}
           </section>
 
-          <section className="vs-card vs-tl">
-            <label className={`vs-drop${drag ? ' on' : ''}`} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={e => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}>
-              <input id="vs-file" type="file" accept="video/*,image/*" multiple onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
-              <b>＋ Add videos or photos</b><span>Drop them here too. Up to {MAX_CLIPS} clips.</span>
-            </label>
-
-            <ol className="vs-list">
-              {clips.map((c, i) => (
-                <li key={c.id} className={sel === c.id ? 'sel' : ''} onClick={() => setSel(c.id)}>
-                  <div className="vs-clip">
-                    <div className="vs-th">{c.thumb ? <img src={c.thumb} alt="" /> : <span>🎞️</span>}</div>
-                    <div className="vs-ci">
-                      <b title={c.name}>{i + 1}. {c.name}</b>
-                      <span>{c.kind === 'video' ? `Video · ${fmtT(c.outT - c.inT)} used of ${fmtT(c.dur)}` : 'Photo'}</span>
-                    </div>
-                    <div className="vs-cb">
-                      <button aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-                      <button aria-label="Move down" disabled={i === clips.length - 1} onClick={() => move(i, 1)}>↓</button>
-                      <button aria-label="Remove clip" onClick={() => remove(c.id)}>✕</button>
+          <aside className="vs-det">
+            <div className="vs-dh">Details</div>
+            <div className="vs-detbody">
+              {selText ? (
+                <>{texts.filter(x => x.id === selT).map(x => (
+                  <div key={x.id} className="vs-txed">
+                    <textarea aria-label="Title text" rows={2} value={x.text} maxLength={140} onChange={e => updText(x.id, { text: e.target.value })} />
+                    <div className="vs-txrow">
+                      <label>Animation<select value={x.anim} onChange={e => updText(x.id, { anim: e.target.value })}>{TITLE_ANIMS.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+                      <label>Size<input type="range" min="3" max="20" step="0.5" value={x.size} onChange={e => updText(x.id, { size: +e.target.value })} /></label>
+                      <label>Color<input type="color" className="vs-color" value={x.color} onChange={e => updText(x.id, { color: e.target.value })} /></label>
+                      <label className="vs-check"><input type="checkbox" checked={x.bold} onChange={e => updText(x.id, { bold: e.target.checked })} /> Bold</label>
+                      <div className="vs-seg" role="group" aria-label="Position">
+                        {[['Top', 15], ['Middle', 50], ['Bottom', 85]].map(([n, v]) => <button key={n} className={x.y === v ? 'on' : ''} onClick={() => updText(x.id, { y: v })}>{n}</button>)}
+                      </div>
+                      <button className="vs-reset" onClick={() => delText(x.id)}>Delete text</button>
                     </div>
                   </div>
-                  {c.kind === 'image' ? (
-                    <label className="vs-row">Show for {c.secs}s
-                      <input type="range" min="1" max="10" step="0.5" value={c.secs} onChange={e => upd(c.id, { secs: +e.target.value })} />
+                ))}</>
+              ) : selClip ? (
+                <>
+                  <p className="vs-dname" title={selClip.name}>{selClip.name}</p>
+                  {selClip.kind === 'image' ? (
+                    <label className="vs-row">Duration {selClip.secs.toFixed(1)}s
+                      <input type="range" min="0.5" max="30" step="0.1" value={selClip.secs} onChange={e => upd(selClip.id, { secs: +e.target.value })} />
                     </label>
                   ) : (
-                    <div className="vs-trim">
-                      <label className="vs-row">Start {fmtT(c.inT)}
-                        <input type="range" min="0" max={Math.max(0, c.dur - 0.2)} step="0.1" value={c.inT} onChange={e => upd(c.id, { inT: Math.min(+e.target.value, c.outT - 0.2) })} />
+                    <>
+                      <label className="vs-row">Start {fmtT(selClip.inT)}
+                        <input type="range" min="0" max={Math.max(0, selClip.dur - 0.2)} step="0.1" value={selClip.inT} onChange={e => upd(selClip.id, { inT: Math.min(+e.target.value, selClip.outT - 0.2) })} />
                       </label>
-                      <label className="vs-row">End {fmtT(c.outT)}
-                        <input type="range" min="0.2" max={c.dur} step="0.1" value={c.outT} onChange={e => upd(c.id, { outT: Math.max(+e.target.value, c.inT + 0.2) })} />
+                      <label className="vs-row">End {fmtT(selClip.outT)}
+                        <input type="range" min="0.2" max={selClip.dur} step="0.1" value={selClip.outT} onChange={e => upd(selClip.id, { outT: Math.max(+e.target.value, selClip.inT + 0.2) })} />
                       </label>
-                    </div>
+                    </>
                   )}
-                  <details className="vs-look">
-                    <summary>Look: {(LOOKS.find(l => l.id === c.fx.p) || LOOKS[0]).name}{hasFx(c.fx) ? ' ●' : ''}</summary>
-                    {!filtersSupported() && <p className="vs-msg">Color looks need Chrome, Edge or Firefox. Vignette and grain still work here.</p>}
-                    <div className="vs-looks">
-                      {LOOKS.map(l => <button key={l.id} className={c.fx.p === l.id ? 'on' : ''} onClick={() => updFx(c.id, { p: l.id })}>{l.name}</button>)}
-                    </div>
-                    <label className="vs-row">Brightness {c.fx.b}%<input type="range" min="50" max="150" value={c.fx.b} onChange={e => updFx(c.id, { b: +e.target.value })} /></label>
-                    <label className="vs-row">Contrast {c.fx.c}%<input type="range" min="50" max="150" value={c.fx.c} onChange={e => updFx(c.id, { c: +e.target.value })} /></label>
-                    <label className="vs-row">Color {c.fx.s}%<input type="range" min="0" max="200" value={c.fx.s} onChange={e => updFx(c.id, { s: +e.target.value })} /></label>
-                    <div className="vs-fxrow">
-                      <label className="vs-check"><input type="checkbox" checked={c.fx.vig} onChange={e => updFx(c.id, { vig: e.target.checked })} /> Vignette</label>
-                      <label className="vs-check"><input type="checkbox" checked={c.fx.grain} onChange={e => updFx(c.id, { grain: e.target.checked })} /> Film grain</label>
-                      <button className="vs-reset" onClick={() => updFx(c.id, defaultFx())}>Reset look</button>
-                    </div>
-                  </details>
-                  {i < clips.length - 1 && (
-                    <div className="vs-tr">
-                      <span>Then</span>
-                      <select aria-label={`Transition after clip ${i + 1}`} value={c.tr.id} onChange={e => updTr(c.id, { id: e.target.value })}>
-                        <option value="none">Cut (no transition)</option>
-                        {TRANSITIONS.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                      </select>
-                      {c.tr.id !== 'none' && <label className="vs-dur">{c.tr.d.toFixed(1)}s<input aria-label="Transition length" type="range" min="0.3" max="2.5" step="0.1" value={c.tr.d} onChange={e => updTr(c.id, { d: +e.target.value })} /></label>}
-                      {getTransition(c.tr.id).hasColor && c.tr.id !== 'none' && <input aria-label="Effect color" className="vs-color" type="color" value={c.tr.color} onChange={e => updTr(c.id, { color: e.target.value })} />}
-                    </div>
+                  <p className="vs-dsec">Adjust · {(LOOKS.find(l => l.id === selClip.fx.p) || LOOKS[0]).name}</p>
+                  <label className="vs-row">Brightness {selClip.fx.b}%<input type="range" min="50" max="150" value={selClip.fx.b} onChange={e => updFx(selClip.id, { b: +e.target.value })} /></label>
+                  <label className="vs-row">Contrast {selClip.fx.c}%<input type="range" min="50" max="150" value={selClip.fx.c} onChange={e => updFx(selClip.id, { c: +e.target.value })} /></label>
+                  <label className="vs-row">Color {selClip.fx.s}%<input type="range" min="0" max="200" value={selClip.fx.s} onChange={e => updFx(selClip.id, { s: +e.target.value })} /></label>
+                  <div className="vs-fxrow">
+                    <label className="vs-check"><input type="checkbox" checked={selClip.fx.vig} onChange={e => updFx(selClip.id, { vig: e.target.checked })} /> Vignette</label>
+                    <label className="vs-check"><input type="checkbox" checked={selClip.fx.grain} onChange={e => updFx(selClip.id, { grain: e.target.checked })} /> Film grain</label>
+                    <button className="vs-reset" onClick={() => updFx(selClip.id, defaultFx())}>Reset</button>
+                  </div>
+                  {selIdx < clips.length - 1 && (
+                    <>
+                      <p className="vs-dsec">Transition after</p>
+                      <div className="vs-tr">
+                        <select aria-label={`Transition after clip ${selIdx + 1}`} value={selClip.tr.id} onChange={e => updTr(selClip.id, { id: e.target.value })}>
+                          <option value="none">Cut (no transition)</option>
+                          {TRANSITIONS.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        </select>
+                        {getTransition(selClip.tr.id).hasColor && selClip.tr.id !== 'none' && <input aria-label="Effect color" className="vs-color" type="color" value={selClip.tr.color} onChange={e => updTr(selClip.id, { color: e.target.value })} />}
+                      </div>
+                      {selClip.tr.id !== 'none' && <label className="vs-row">Length {selClip.tr.d.toFixed(1)}s<input aria-label="Transition length" type="range" min="0.3" max="2.5" step="0.1" value={selClip.tr.d} onChange={e => updTr(selClip.id, { d: +e.target.value })} /></label>}
+                    </>
                   )}
-                </li>
-              ))}
-            </ol>
-            {!clips.length && <p className="vs-hint">Your clips will appear here. Add at least two to try a transition.</p>}
-          </section>
+                </>
+              ) : (
+                <p className="vs-hint left">Click a clip or a title on the timeline to edit it here. Use the tabs on the left for transitions, effects and text.</p>
+              )}
+            </div>
+          </aside>
         </div>
 
-        <section className="vs-card vs-tlw" aria-label="Timeline">
+        <section className="vs-tlw" aria-label="Timeline">
           <div className="vs-tlbar">
             <button onClick={splitAt} disabled={!clips.length || exp.s === 'rec'} title="Split at playhead (S)">✂ Split</button>
             <button onClick={() => sel != null && remove(sel)} disabled={sel == null || exp.s === 'rec'} title="Delete selected clip (Delete)">🗑 Delete</button>
+            <button onClick={addText} disabled={!clips.length || exp.s === 'rec'} title="Add a text title at the playhead">＋ Text</button>
             <span className="vs-grow" />
             <label className="vs-zoom">Zoom<input type="range" aria-label="Timeline zoom" min="20" max="200" value={pps} onChange={e => setPps(+e.target.value)} /></label>
             <button onClick={fit} disabled={!clips.length}>Fit</button>
@@ -491,13 +581,50 @@ export default function VideoStudio() {
                   style={{ left: (it.start + it.len - it.ov) * pps, width: Math.max(26, it.ov * pps), top: RULER + LANE - 8, height: 20 }}
                   onPointerDown={e => { e.stopPropagation(); setSel(it.clip.id) }}>{getTransition(it.clip.tr.id).name}</div>
               ))}
+              {texts.map(x => (
+                <div key={x.id} className={`vs-tx${selT === x.id ? ' sel' : ''}`} style={{ left: x.start * pps, width: Math.max(24, x.dur * pps), top: txTop, height: 26 }}
+                  onPointerDown={e => onTextDown(e, x, 'tmove')} onPointerMove={onTextMove} onPointerUp={onTextUp} onPointerCancel={onCancel}>
+                  <span>T · {x.text.replace(/\n/g, ' ')}</span>
+                  <b className="vs-hd l" aria-label="Trim text start" onPointerDown={e => onTextDown(e, x, 'tL')} onPointerMove={onTextMove} onPointerUp={onTextUp} onPointerCancel={onCancel} />
+                  <b className="vs-hd r" aria-label="Trim text end" onPointerDown={e => onTextDown(e, x, 'tR')} onPointerMove={onTextMove} onPointerUp={onTextUp} onPointerCancel={onCancel} />
+                </div>
+              ))}
               {!clips.length && <p className="vs-tlempty">Clips you add will line up here.</p>}
               <div className="vs-ph" style={{ left: Math.min(time, timeline.total) * pps }}><i /></div>
             </div>
           </div>
-          <p className="vs-hint">Drag a clip to reorder · drag its edges to trim · click the ruler to move the playhead · <kbd>S</kbd> split · <kbd>Del</kbd> delete · <kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> step</p>
+          <p className="vs-hint">Drag a clip to reorder · drag its edges to trim · click the ruler to move the playhead · <kbd>S</kbd> split · use the Text tab for titles · <kbd>Del</kbd> delete · <kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> step</p>
         </section>
 
+        {exp.s !== 'idle' && (
+          <div className="vs-modal" role="dialog" aria-label="Export">
+            <div className="vs-mbox">
+              {exp.s === 'rec' && (
+                <>
+                  <h2>Exporting…</h2>
+                  <div className="vs-bar"><i style={{ width: Math.min(100, (time / Math.max(0.1, timeline.total)) * 100) + '%' }} /></div>
+                  <p>{Math.round(Math.min(100, (time / Math.max(0.1, timeline.total)) * 100))}%. Keep this tab open and in view. It records in real time, so it takes as long as your video.</p>
+                  <button className="vs-mbtn ghost" onClick={cancelExport}>Cancel</button>
+                </>
+              )}
+              {exp.s === 'done' && (
+                <>
+                  <h2>Your video is ready</h2>
+                  <video src={exp.url} controls playsInline />
+                  <p>{exp.ext.toUpperCase()}, {kb(exp.size)}</p>
+                  <div className="vs-mrow">
+                    <a className="vs-dl" href={exp.url} download={`my-video.${exp.ext}`}>Download video</a>
+                    <button className="vs-mbtn ghost" onClick={closeExport}>Close</button>
+                  </div>
+                  {exp.ext === 'webm' && <small>WebM plays in Chrome, Edge, Firefox and most editors. For WhatsApp or iPhone you may need to convert it to MP4.</small>}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="vs-wrap">
         <section className="vs-article">
           <h2>A free online video editor that stays private</h2>
           <p>Video Studio lets you turn clips and photos into a finished video without installing anything. Your files are edited inside your browser and are never uploaded.</p>
@@ -614,8 +741,91 @@ export default function VideoStudio() {
         .vs-ph i { position: absolute; top: 0; left: -7px; width: 12px; height: 12px; background: #ff4d4d; border-radius: 3px 3px 6px 6px; }
         .vs-tlw kbd { background: #1e2a38; border-radius: 4px; padding: 0 .3rem; font-size: .72rem; color: #cbd5e1; font-family: inherit; margin: 0 .1rem; }
         .vs-list > li.sel { border-color: #38bdf8; }
+        .vs-tx { position: absolute; border-radius: 7px; background: linear-gradient(90deg, #6d28d9, #9333ea); border: 1px solid #a78bfa; color: #fff; font-size: .68rem; display: flex; align-items: center; padding: 0 14px; overflow: hidden; cursor: grab; touch-action: none; box-sizing: border-box; white-space: nowrap; }
+        .vs-tx span { overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+        .vs-tx.sel { box-shadow: 0 0 0 1px #c4b5fd; z-index: 3; }
+        .vs-tx.sel .vs-hd { background: rgba(255,255,255,.25); }
+        .vs-txed { margin-top: .8rem; padding: .8rem; border: 1px solid #3b2a66; border-radius: 12px; background: #0b0814; }
+        .vs-txed textarea { width: 100%; box-sizing: border-box; background: #0d1117; color: #e2e8f0; border: 1px solid #2a3547; border-radius: 8px; padding: .5rem .6rem; font-family: inherit; font-size: .9rem; resize: vertical; }
+        .vs-txrow { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; margin-top: .6rem; color: #94a3b8; font-size: .76rem; }
+        .vs-txrow label { display: flex; align-items: center; gap: .4rem; }
+        .vs-txrow select { background: #0d1117; border: 1px solid #2a3547; color: #e2e8f0; padding: .3rem .45rem; border-radius: 8px; font-family: inherit; font-size: .8rem; }
+        .vs-txrow input[type=range] { width: 90px; accent-color: #a78bfa; }
         .vs-hint { color: #475569; font-size: .82rem; margin: .9rem 0 0; text-align: center; }
         @media (max-width: 860px) { .vs-grid { grid-template-columns: 1fr; } .vs-wrap { padding: 2rem 1rem 3rem; } .vs-stage { max-height: 420px; } }
+
+        /* ---- editor layout (CapCut-style panels) ---- */
+        .vs-app { max-width: 1680px; margin: 0 auto; padding: .8rem .8rem 0; }
+        .vs-top { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; padding: .2rem .2rem .7rem; }
+        .vs-brand { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 1.15rem; color: #f1f5f9; margin: 0; display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+        .vs-brand small { font-family: inherit; font-weight: 500; font-size: .72rem; color: #64748b; }
+        .vs-topr { display: flex; align-items: center; gap: .9rem; flex-wrap: wrap; }
+        .vs-exp { margin: 0; padding: .5rem 1.4rem; }
+        .vs-toast { margin: 0 0 .6rem; }
+        .vs-main { display: grid; grid-template-columns: 330px minmax(0, 1fr) 300px; gap: .6rem; height: clamp(420px, 58vh, 640px); }
+        .vs-lib, .vs-det, .vs-center { background: #11151c; border: 1px solid #1e2a38; border-radius: 12px; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+        .vs-tabs { display: flex; border-bottom: 1px solid #1e2a38; flex-shrink: 0; }
+        .vs-tabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; color: #7b8798; padding: .6rem .2rem .5rem; font-family: inherit; font-size: .72rem; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: .15rem; }
+        .vs-tabs button i { font-style: normal; font-size: 1.05rem; line-height: 1; }
+        .vs-tabs button.on { color: #e2e8f0; border-bottom-color: #38bdf8; }
+        .vs-libbody, .vs-detbody { padding: .8rem; overflow-y: auto; flex: 1; min-height: 0; }
+        .vs-lh { color: #94a3b8; font-size: .76rem; margin: 0 0 .7rem; }
+        .vs-drop { display: flex; flex-direction: column; align-items: center; gap: .25rem; padding: 1rem .6rem; border: 1.5px dashed #2a3547; border-radius: 12px; color: #94a3b8; font-size: .76rem; text-align: center; cursor: pointer; background: #0d1117; }
+        .vs-drop b { color: #e2e8f0; font-size: .92rem; }
+        .vs-drop.on { border-color: #38bdf8; background: rgba(56,189,248,.06); }
+        .vs-drop input { display: none; }
+        .vs-media { display: grid; grid-template-columns: repeat(2, 1fr); gap: .55rem; margin-top: .8rem; }
+        .vs-mc { position: relative; cursor: pointer; border-radius: 8px; padding: 3px; border: 1px solid transparent; }
+        .vs-mc.sel { border-color: #38bdf8; background: rgba(56,189,248,.08); }
+        .vs-mth { position: relative; aspect-ratio: 16 / 9; background: #0a0e14; border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+        .vs-mth img { width: 100%; height: 100%; object-fit: cover; }
+        .vs-mth em { position: absolute; right: 4px; bottom: 3px; font-style: normal; font-size: .62rem; background: rgba(0,0,0,.7); color: #fff; padding: 0 .3rem; border-radius: 4px; }
+        .vs-mc b { display: block; font-size: .68rem; color: #cbd5e1; font-weight: 500; margin-top: .25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .vs-mc > button { position: absolute; top: 6px; left: 6px; width: 1.3rem; height: 1.3rem; border-radius: 50%; border: 0; background: rgba(0,0,0,.65); color: #fff; font-size: .65rem; cursor: pointer; opacity: 0; }
+        .vs-mc:hover > button { opacity: 1; }
+        .vs-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: .55rem; }
+        .vs-tile { background: none; border: 1px solid transparent; border-radius: 8px; padding: 3px; cursor: pointer; font-family: inherit; color: #cbd5e1; display: flex; flex-direction: column; gap: .3rem; align-items: stretch; }
+        .vs-tile:hover { background: #181e28; }
+        .vs-tile:disabled { opacity: .4; cursor: default; }
+        .vs-tile.on { border-color: #38bdf8; background: rgba(56,189,248,.08); }
+        .vs-tile .pv { aspect-ratio: 1; border-radius: 6px; display: flex; align-items: center; justify-content: center; background-color: #1a2230; background-size: cover; background-position: center; font-size: 1.1rem; font-weight: 800; color: #fff; }
+        .vs-tile.fire .pv { background: radial-gradient(circle, #1a0d00 38%, #ff8c1e 42%, #ffd27a 47%, #1a0d00 55%); }
+        .vs-tile.txt .pv { background: #0a0e14; font-size: 1.5rem; }
+        .vs-tile .fxpv { background-image: linear-gradient(135deg, #e11d48, #f59e0b 35%, #22c55e 65%, #0ea5e9); }
+        .vs-tile b { font-size: .68rem; font-weight: 500; text-align: center; line-height: 1.2; }
+        .vs-center { padding: .6rem; background: #0a0d12; }
+        .vs-stage { position: relative; flex: 1; min-height: 0; width: auto; max-height: none; max-width: none; margin: 0; background: #000; border-radius: 8px; overflow: hidden; display: block; }
+        .vs-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+        .vs-center .vs-ctrl { margin-top: .6rem; flex-shrink: 0; }
+        .vs-ctrl .vs-time { order: 0; }
+        .vs-dh { padding: .75rem .9rem; border-bottom: 1px solid #1e2a38; color: #e2e8f0; font-size: .85rem; font-weight: 600; flex-shrink: 0; }
+        .vs-dname { margin: 0 0 .4rem; color: #e2e8f0; font-size: .82rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .vs-dsec { margin: 1rem 0 .1rem; padding-top: .8rem; border-top: 1px solid #1e2a38; color: #7b8798; font-size: .7rem; text-transform: uppercase; letter-spacing: .08em; }
+        .vs-hint.left { text-align: left; margin: 0; }
+        .vs-detbody .vs-tr { border-top: 0; margin-top: .4rem; padding-top: 0; }
+        .vs-detbody .vs-txed { margin-top: 0; border: 0; background: none; padding: 0; }
+        .vs-detbody .vs-txrow { gap: .65rem; }
+        .vs-tlw { margin: .6rem 0 0; padding: .7rem; background: #11151c; border: 1px solid #1e2a38; border-radius: 12px; }
+        .vs-tlscroll { max-height: 230px; overflow-y: auto; }
+        .vs-tlw .vs-hint { margin: .6rem 0 0; }
+        .vs-wrap { padding-top: 2rem; }
+        .vs-modal { position: fixed; inset: 0; z-index: 1000; background: rgba(2,6,12,.78); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+        .vs-mbox { width: min(520px, 100%); background: #11151c; border: 1px solid #1e2a38; border-radius: 16px; padding: 1.3rem; color: #94a3b8; font-size: .85rem; text-align: center; max-height: 92vh; overflow-y: auto; }
+        .vs-mbox h2 { margin: 0 0 .8rem; color: #f1f5f9; font-size: 1.15rem; }
+        .vs-mbox video { width: 100%; border-radius: 10px; background: #000; max-height: 50vh; }
+        .vs-mbox small { display: block; margin-top: .8rem; color: #64748b; }
+        .vs-mrow { display: flex; gap: .6rem; justify-content: center; align-items: center; margin-top: .6rem; flex-wrap: wrap; }
+        .vs-mbtn { padding: .55rem 1.2rem; border-radius: 10px; border: 1px solid #2a3547; background: #1a2230; color: #e2e8f0; cursor: pointer; font-family: inherit; }
+        .vs-mbox .vs-dl { display: inline-block; padding: .6rem 1.4rem; border-radius: 10px; background: linear-gradient(135deg, #ff8c1e, #e0560c); color: #fff; font-weight: 600; text-decoration: none; }
+        @media (max-width: 1100px) { .vs-main { grid-template-columns: 280px minmax(0, 1fr) 250px; } .vs-tiles { grid-template-columns: repeat(2, 1fr); } }
+        @media (max-width: 880px) {
+          .vs-app { display: flex; flex-direction: column; }
+          .vs-main { display: contents; }
+          .vs-center { order: 1; height: auto; } .vs-tlw { order: 2; } .vs-det { order: 3; } .vs-lib { order: 4; min-height: 340px; }
+          .vs-stage { flex: none; height: 300px; }
+          .vs-tiles { grid-template-columns: repeat(3, 1fr); }
+          .vs-detbody, .vs-libbody { overflow: visible; }
+        }
       `}</style>
     </Layout>
   )
