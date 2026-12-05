@@ -47,10 +47,11 @@ const faqs = [
   { q: 'Is Video Studio free?', a: 'Yes. It is free, has no watermark and needs no sign-up.' },
   { q: 'Are my videos uploaded?', a: 'No. Your clips stay on your device. Everything is edited and exported inside your browser, so your videos are private.' },
   { q: 'What can I do with it?', a: 'Join videos and photos, trim clips, add animated text titles, add transitions such as Fire Portal, Glitch, Zoom and Wipe, apply looks like black and white or vintage, choose 16:9, 9:16 or 1:1, and export a finished video.' },
-  { q: 'Which browser should I use?', a: 'Use Chrome, Edge or Firefox on a computer for the best results. Exporting may not work on some phones or in Safari.' },
+  { q: 'Which browser should I use?', a: 'Use Chrome, Edge or Firefox on a computer (PC or laptop). Video Studio is not made for phones or tablets, and exporting may not work in Safari.' },
   { q: 'How long does exporting take?', a: 'Export records in real time, so a 1-minute video takes about 1 minute. Keep the tab open and visible while it records.' },
   { q: 'What file do I get?', a: 'MP4 where your browser can record it, otherwise WebM. WebM plays in most browsers and editors, and you can convert it to MP4 if you need to share it on some phones.' },
-  { q: 'Is it a full CapCut replacement?', a: 'No. It is a simple, private editor for quick videos. It does not include a music library or cloud effects.' },
+  { q: 'Is Video Studio a professional editor?', a: 'No. It is a simple, private editor for quick videos. It does not include a music library or cloud effects.' },
+  { q: 'Does it work on a phone?', a: 'No. Video Studio is made for computers (PC or laptop) only. It is not designed for phones or tablets, so please open it on a computer.' },
 ]
 
 export default function VideoStudio() {
@@ -470,9 +471,9 @@ export default function VideoStudio() {
   const lookName = c => (LOOKS.find(l => l.id === c.fx.p) || LOOKS[0]).name
 
   return (
-    <Layout title="Free Online Video Editor: Transitions, Looks & Export" description="Join video clips and photos, add transitions like Fire Portal and Glitch, apply filters and export your video. Free, no watermark, and your files never leave your browser." canonical={SITE_URL}>
+    <Layout title="Free Online Video Editor: Transitions, Looks & Export" description="Join video clips and photos, add transitions like Fire Portal and Glitch, apply filters and export your video. Free, no watermark, made for PC and laptop browsers, and your files never leave your browser." canonical={SITE_URL}>
       <Head>
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebApplication', name: 'Video Studio', url: SITE_URL, applicationCategory: 'MultimediaApplication', operatingSystem: 'Any (web browser)', description: 'Free online video editor. Join clips, add transitions and filters, and export in your browser.', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, publisher: { '@type': 'Organization', name: 'TheTechGenAI Studios' } }) }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebApplication', name: 'Video Studio', url: SITE_URL, applicationCategory: 'MultimediaApplication', operatingSystem: 'Windows, macOS, Linux (desktop web browser)', description: 'Free online video editor. Join clips, add transitions and filters, and export in your browser.', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, publisher: { '@type': 'Organization', name: 'TheTechGenAI Studios' } }) }} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faqs.map(x => ({ '@type': 'Question', name: x.q, acceptedAnswer: { '@type': 'Answer', text: x.a } })) }) }} />
       </Head>
       <div className="vs-app">
@@ -483,6 +484,7 @@ export default function VideoStudio() {
             <button className="vs-exp" onClick={startExport} disabled={!clips.length || exp.s === 'rec'}>Export</button>
           </div>
         </div>
+        <p className="vs-pc" role="note"><b>Made for computers.</b> Video Studio works on a PC or laptop. It is not designed for phones or tablets.</p>
         {msg && <p className="vs-msg vs-toast" role="alert">{msg}</p>}
 
         <div className="vs-main">
@@ -771,6 +773,7 @@ export default function VideoStudio() {
             <li><strong>Looks:</strong> Black and white, Sepia, Vintage, Vivid and more, with brightness, contrast, vignette and film grain.</li>
             <li><strong>Any shape:</strong> 16:9 for YouTube, 9:16 for Reels and Shorts, or 1:1 for posts.</li>
           </ul>
+          <p><strong>Computer only:</strong> Video Studio is made for PC and laptop browsers. It is not designed for phones or tablets.</p>
           <p>Need to resize or clean up your photos first? Try our <Link href="/tools/image-studio/">Image Studio</Link> with a background remover.</p>
           <h2>Frequently asked questions</h2>
           {faqs.map(x => <div key={x.q} className="vs-faq"><h3>{x.q}</h3><p>{x.a}</p></div>)}
@@ -892,7 +895,7 @@ export default function VideoStudio() {
         .vs-hint { color: #475569; font-size: .82rem; margin: .9rem 0 0; text-align: center; }
         @media (max-width: 860px) { .vs-grid { grid-template-columns: 1fr; } .vs-wrap { padding: 2rem 1rem 3rem; } .vs-stage { max-height: 420px; } }
 
-        /* ---- editor layout (pro-editor style panels) ---- */
+        /* ---- editor layout ---- */
         .vs-app { max-width: 1760px; margin: 0 auto; padding: .6rem .6rem 0; --pn: #17181d; --bd: #26282f; --ac: #22d3ee; --tx: #e5e7eb; --mu: #8b93a1; }
         .vs-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: .8rem; padding: .2rem .3rem .6rem; }
         .vs-brand { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 1.05rem; color: #f1f5f9; margin: 0; display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
@@ -1012,6 +1015,9 @@ export default function VideoStudio() {
           .vs-side { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--bd); }
           .vs-sb, .vs-sg { white-space: nowrap; }
         }
+        .vs-pc { margin: 0 0 .5rem; padding: .45rem .8rem; border: 1px solid #2c3b4a; background: #101a24; color: #9fb3c8; border-radius: 8px; font-size: .78rem; }
+        .vs-pc b { color: #22d3ee; }
+        @media (max-width: 960px) { .vs-pc { background: #2a1d0b; border-color: #7a5a14; color: #fcd9a0; font-size: .86rem; } .vs-pc b { color: #ffb347; } }
       `}</style>
     </Layout>
   )
