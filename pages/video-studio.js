@@ -29,7 +29,7 @@ const ICONS = {
 }
 const Ic = ({ n, s = 18 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONS[n]} /></svg>
 const TABS = [['media', 'Media'], ['text', 'Text'], ['trans', 'Transitions'], ['fx', 'Effects'], ['filters', 'Filters'], ['adjust', 'Adjustment']]
-const TR_CAT = { none: 'basic', fade: 'basic', dip: 'basic', wipe: 'basic', 'slide-left': 'slide', 'slide-right': 'slide', 'slide-up': 'slide' }
+const TR_CAT = { none: 'basic', fade: 'basic', dip: 'basic', wipe: 'basic', 'barn-doors': 'basic', 'slide-left': 'slide', 'slide-right': 'slide', 'slide-up': 'slide', 'page-peel': 'slide' }
 const TR_CATS = [['all', 'All'], ['basic', 'Basic'], ['slide', 'Slide'], ['fun', 'Special']]
 const FILTER_CAT = { none: 'basic', bw: 'basic', dramatic: 'basic', vivid: 'basic', sepia: 'retro', vintage: 'retro', fade: 'retro', warm: 'mood', cool: 'mood', soft: 'mood' }
 const FILTER_CATS = [['all', 'All'], ['basic', 'Basic'], ['retro', 'Retro'], ['mood', 'Mood']]
@@ -46,7 +46,7 @@ const SITE_URL = 'https://thetechgenai.com/video-studio/'
 const faqs = [
   { q: 'Is Video Studio free?', a: 'Yes. It is free, has no watermark and needs no sign-up.' },
   { q: 'Are my videos uploaded?', a: 'No. Your clips stay on your device. Everything is edited and exported inside your browser, so your videos are private.' },
-  { q: 'What can I do with it?', a: 'Join videos and photos, trim clips, add animated text titles, add transitions such as Fire Portal, Glitch, Zoom and Wipe, apply looks like black and white or vintage, choose 16:9, 9:16 or 1:1, and export a finished video.' },
+  { q: 'What can I do with it?', a: 'Join videos and photos, trim clips, add animated text titles, add transitions such as Fire Portal, Blue Portal, Light Leak, Page Peel, Glitch, Zoom and Wipe, apply looks like black and white or vintage, choose 16:9, 9:16 or 1:1, and export a finished video.' },
   { q: 'Which browser should I use?', a: 'Use Chrome, Edge or Firefox on a computer (PC or laptop). Video Studio is not made for phones or tablets, and exporting may not work in Safari.' },
   { q: 'How long does exporting take?', a: 'Export records in real time, so a 1-minute video takes about 1 minute. Keep the tab open and visible while it records.' },
   { q: 'What file do I get?', a: 'MP4 where your browser can record it, otherwise WebM. WebM plays in most browsers and editors, and you can convert it to MP4 if you need to share it on some phones.' },
@@ -419,10 +419,11 @@ export default function VideoStudio() {
 
   const selClip = clips.find(c => c.id === sel), selIdx = clips.findIndex(c => c.id === sel)
   const selText = texts.find(x => x.id === selT)
+  const trPatch = id => { const d = getTransition(id).defaultColor; return d ? { id, color: d } : { id } } // portals reset to their own color
   const applyTr = id => {
     if (!selClip) { setMsg('Click a clip on the timeline first, then pick a transition.'); return }
     if (selIdx >= clips.length - 1) { setMsg('A transition goes between two clips. Select a clip that has another clip after it.'); return }
-    setMsg(''); updTr(selClip.id, { id })
+    setMsg(''); updTr(selClip.id, trPatch(id))
     if (id !== 'none') setTimeout(() => { const it = tl.current.items.find(x => x.clip.id === selClip.id); if (it) { seek(Math.max(0, it.start + it.len - it.ov - 0.6)); play() } }, 80)
   }
   const applyLookTo = id => {
@@ -544,8 +545,8 @@ export default function VideoStudio() {
                     <p className="vs-lh">{selClip ? (selIdx < clips.length - 1 ? `Transition after “${selClip.name}”` : 'Select a clip that has another clip after it.') : 'Select a clip on the timeline, then pick a transition.'}</p>
                     <div className="vs-tiles">
                       {[{ id: 'none', name: 'Cut' }, ...TRANSITIONS].filter(t => cat === 'all' || (TR_CAT[t.id] || 'fun') === cat).map((t, k) => (
-                        <button key={t.id} className={`vs-tile${selClip && selClip.tr.id === t.id && selIdx < clips.length - 1 ? ' on' : ''}${t.id === 'fire-portal' ? ' fire' : ''}`} onClick={() => applyTr(t.id)}>
-                          <span className="pv" style={{ background: t.id === 'fire-portal' ? undefined : `linear-gradient(135deg, hsl(${(k * 37 + 190) % 360},55%,36%) 50%, hsl(${(k * 37 + 250) % 360},55%,20%) 50%)` }}>{t.id === 'none' ? '| |' : ''}</span><b>{t.name}</b>
+                        <button key={t.id} className={`vs-tile${selClip && selClip.tr.id === t.id && selIdx < clips.length - 1 ? ' on' : ''}${t.id === 'fire-portal' ? ' fire' : ''}${t.id === 'blue-portal' ? ' blue' : ''}`} onClick={() => applyTr(t.id)}>
+                          <span className="pv" style={{ background: /-portal$/.test(t.id) ? undefined : `linear-gradient(135deg, hsl(${(k * 37 + 190) % 360},55%,36%) 50%, hsl(${(k * 37 + 250) % 360},55%,20%) 50%)` }}>{t.id === 'none' ? '| |' : ''}</span><b>{t.name}</b>
                         </button>
                       ))}
                     </div>
@@ -658,7 +659,7 @@ export default function VideoStudio() {
                     <>
                       <p className="vs-dsec">Transition after</p>
                       <div className="vs-tr">
-                        <select aria-label={`Transition after clip ${selIdx + 1}`} value={selClip.tr.id} onChange={e => updTr(selClip.id, { id: e.target.value })}>
+                        <select aria-label={`Transition after clip ${selIdx + 1}`} value={selClip.tr.id} onChange={e => updTr(selClip.id, trPatch(e.target.value))}>
                           <option value="none">Cut (no transition)</option>
                           {TRANSITIONS.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                         </select>
@@ -769,7 +770,7 @@ export default function VideoStudio() {
           <h2>A free online video editor that stays private</h2>
           <p>Video Studio lets you turn clips and photos into a finished video without installing anything. Your files are edited inside your browser and are never uploaded.</p>
           <ul>
-            <li><strong>Transitions:</strong> Fade, Slide, Zoom, Wipe, Spin, Glitch and our own Fire Portal, a ring of sparks that opens like a portal.</li>
+            <li><strong>Transitions:</strong> Fade, Slide, Zoom, Wipe, Spin, Glitch, Flash, Light Leak, Pixelate, Barn Doors, Shake Zoom, Page Peel and our own Fire Portal and Blue Portal, rings of sparks that open like a portal.</li>
             <li><strong>Looks:</strong> Black and white, Sepia, Vintage, Vivid and more, with brightness, contrast, vignette and film grain.</li>
             <li><strong>Any shape:</strong> 16:9 for YouTube, 9:16 for Reels and Shorts, or 1:1 for posts.</li>
           </ul>
@@ -946,6 +947,7 @@ export default function VideoStudio() {
         .vs-tile:hover .pv { border-color: #3a3d46; }
         .vs-tile.on .pv { border-color: var(--ac); }
         .vs-tile.fire .pv { background: radial-gradient(circle, #1a0d00 38%, #ff8c1e 42%, #ffd27a 47%, #1a0d00 55%); }
+        .vs-tile.blue .pv { background: radial-gradient(circle, #00121a 38%, #38bdf8 42%, #b8ecff 47%, #00121a 55%); }
         .vs-tile.txt .pv { background: #0f1013; font-size: 1.5rem; }
         .vs-tile .fxpv { background-image: linear-gradient(135deg, #e11d48, #f59e0b 35%, #22c55e 65%, #0ea5e9); position: relative; overflow: hidden; }
         .vs-tile .fxpv.vig::after { content: ''; position: absolute; inset: 0; background: radial-gradient(circle, transparent 35%, rgba(0,0,0,.85)); }
