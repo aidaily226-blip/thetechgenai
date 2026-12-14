@@ -19,4 +19,8 @@ Allow: /
 User-agent: Bingbot
 Allow: /
 
+User-agent: *
+Allow: /
+Disallow: /cdn-cgi/
+
 Sitemap: https://thetechgenai.com/sitemap.xml
