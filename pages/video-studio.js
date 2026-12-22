@@ -10,6 +10,14 @@ import { LOOKS, defaultFx, hasFx, applyLook, filtersSupported, filterString } fr
 
 const RATIOS = { '16:9': [960, 540], '9:16': [540, 960], '1:1': [720, 720] }
 const MAX_CLIPS = 20
+const VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv|ogv|avi|wmv|flv|3gp|mts|m2ts|ts|mpg|mpeg)$/i
+const IMAGE_EXT = /\.(jpe?g|png|gif|webp|avif|bmp|svg|heic|heif)$/i
+const isVideoFile = f => f.type.startsWith('video/') || (!f.type && VIDEO_EXT.test(f.name))
+const isImageFile = f => f.type.startsWith('image/') || (!f.type && IMAGE_EXT.test(f.name))
+const whyFailed = f => /\.(heic|heif)$/i.test(f.name) ? `"${f.name}" is an iPhone HEIC photo, which browsers cannot open. Save it as JPG or PNG and try again.`
+  : /\.(avi|wmv|flv|3gp|mpg|mpeg)$/i.test(f.name) ? `"${f.name}" is in a format browsers cannot play. Convert it to MP4 (H.264) and try again.`
+  : isVideoFile(f) ? `Could not open "${f.name}". Its video codec may not be supported by your browser (for example HEVC/H.265 from some phones and cameras). Convert it to MP4 (H.264) or WebM and try again.`
+  : `Could not open "${f.name}". Try a JPG or PNG image.`
 const RULER = 26, LANE = 56, GAP = 4
 const ICONS = {
   media: 'M3 3h18v18H3zM7 3v18M17 3v18M3 8h4M3 12h18M3 16h4M17 8h4M17 16h4',
@@ -252,25 +260,25 @@ export default function VideoStudio() {
   // ---- add files ----
   const addFiles = async (fl) => {
     setMsg('')
-    const files = [...fl].filter(f => f.type.startsWith('video/') || f.type.startsWith('image/'))
-    if (!files.length) { setMsg('Please choose video or image files.'); return }
+    const all = [...fl], files = all.filter(f => isVideoFile(f) || isImageFile(f))
+    if (!files.length) { setMsg(all.length ? whyFailed(all[0]) : 'Please choose video or image files.'); return }
     const room = MAX_CLIPS - clips.length
     if (files.length > room) setMsg(`Up to ${MAX_CLIPS} clips for now. Extra files were skipped.`)
     const out = []
     for (const f of files.slice(0, Math.max(0, room))) {
       const url = URL.createObjectURL(f)
       try {
-        if (f.type.startsWith('image/')) {
+        if (isImageFile(f)) {
           const el = new Image(); el.src = url; await el.decode()
           out.push({ id: uid++, kind: 'image', name: f.name, url, el, secs: 3, thumb: url, fx: defaultFx(), tr: { id: 'fade', d: 0.8, color: '#ff7a1a' } })
         } else {
           const el = document.createElement('video'); el.src = url; el.muted = true; el.playsInline = true; el.preload = 'auto'; el.crossOrigin = 'anonymous'
           await new Promise((res, rej) => { el.onloadedmetadata = res; el.onerror = () => rej(new Error('bad')) })
-          if (!isFinite(el.duration)) throw new Error('bad')
+          if (!isFinite(el.duration) || !el.videoWidth) throw new Error('bad') // no picture means the video codec is not supported
           el.addEventListener('seeked', () => { if (!playRef.current) draw(tRef.current) })
           out.push({ id: uid++, kind: 'video', name: f.name, url, el, dur: el.duration, inT: 0, outT: Math.round(el.duration * 10) / 10, thumb: null, fx: defaultFx(), tr: { id: 'fade', d: 0.8, color: '#ff7a1a' } })
         }
-      } catch (e) { URL.revokeObjectURL(url); setMsg(`Could not open "${f.name}". Try an MP4 or WebM video, or a JPG/PNG image.`) }
+      } catch (e) { URL.revokeObjectURL(url); setMsg(whyFailed(f)) }
     }
     if (out.length) setClips(c => [...c, ...out])
     // thumbnails for videos
@@ -514,7 +522,7 @@ export default function VideoStudio() {
                 {tab === 'media' && (
                   <>
                     <div className="vs-mtool">
-                      <label className="vs-imp"><input id="vs-file" type="file" accept="video/*,image/*" multiple onChange={e => { addFiles(e.target.files); e.target.value = '' }} /><Ic n="plus" s={15} /> Import</label>
+                      <label className="vs-imp"><input id="vs-file" type="file" accept="video/*,image/*,.mkv,.mov,.m4v,.mts,.m2ts" multiple onChange={e => { addFiles(e.target.files); e.target.value = '' }} /><Ic n="plus" s={15} /> Import</label>
                       <input className="vs-search" aria-label="Search media" placeholder="Search" value={q} onChange={e => setQ(e.target.value)} />
                     </div>
                     <div className={`vs-dz${drag ? ' on' : ''}`} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={e => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}>
@@ -527,7 +535,7 @@ export default function VideoStudio() {
                           </div>
                         ))}
                       </div>
-                      {!clips.length && <p className="vs-hint">Import videos or photos, or drop them here. Up to {MAX_CLIPS} clips. They stay on your device.</p>}
+                      {!clips.length && <p className="vs-hint">Import videos or photos, or drop them here. Up to {MAX_CLIPS} clips. They stay on your device. Works best with MP4 (H.264) and WebM. If a file will not open, convert it to MP4.</p>}
                     </div>
                   </>
                 )}
@@ -687,7 +695,7 @@ export default function VideoStudio() {
 
         <section className="vs-tlw" aria-label="Timeline">
           <div className="vs-tlbar">
-            <label className="vs-ib" title="Import"><input type="file" accept="video/*,image/*" multiple onChange={e => { addFiles(e.target.files); e.target.value = '' }} /><Ic n="plus" s={20} /></label>
+            <label className="vs-ib" title="Import"><input type="file" accept="video/*,image/*,.mkv,.mov,.m4v,.mts,.m2ts" multiple onChange={e => { addFiles(e.target.files); e.target.value = '' }} /><Ic n="plus" s={20} /></label>
             <span className="vs-sep" />
             <button className="vs-ib" aria-label="Undo" title="Undo (Ctrl+Z)" onClick={undo} disabled={!canUndo || exp.s === 'rec'}><Ic n="undo" /></button>
             <button className="vs-ib" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" onClick={redo} disabled={!canRedo || exp.s === 'rec'}><Ic n="redo" /></button>
